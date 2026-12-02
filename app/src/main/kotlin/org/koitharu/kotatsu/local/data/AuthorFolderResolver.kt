@@ -6,7 +6,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.core.util.MimeTypes
-import org.koitharu.kotatsu.core.util.ext.isImage
 import org.koitharu.kotatsu.local.data.output.LocalMangaOutput
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaSource
@@ -21,6 +20,7 @@ object AuthorFolderResolver {
 	const val MARKER_FILE_NAME = ".kotatsu_author_dir"
 
 	private val AUTHOR_FOLDER_SOURCES = setOf("HITOMILA", "NHENTAI", "NHENTAI_TO", "NHENTAI_XXX")
+	private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "jxl", "bmp", "heif", "heic")
 	private val ILLEGAL_CHARS = Regex("[\\\\/:*?\"<>|#%\\u0000-\\u001F\\u007F\\uFFF0-\\uFFFF]")
 	private val MULTI_WHITESPACE = Regex("\\s+")
 	private val RESERVED_NAMES = setOf(
@@ -103,7 +103,7 @@ object AuthorFolderResolver {
 				continue
 			}
 			if (child.isFile) {
-				if (MimeTypes.getMimeTypeFromExtension(child.name)?.isImage == true) {
+				if (MimeTypes.getNormalizedExtension(child.name) in IMAGE_EXTENSIONS) {
 					return false
 				}
 				if (child.isZipArchive && checkedZips < MAX_FALLBACK_ZIP_CHECKS) {
