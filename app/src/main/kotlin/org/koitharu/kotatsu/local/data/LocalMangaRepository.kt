@@ -143,6 +143,9 @@ class LocalMangaRepository @Inject constructor(
 		val file = manga.url.toUri().toFile()
 		val result = file.deleteAwait()
 		if (result) {
+			runInterruptible(Dispatchers.IO) {
+				AuthorFolderResolver.deleteAuthorDirIfEmpty(file)
+			}
 			localMangaIndex.delete(manga.id)
 			localStorageChanges.emit(null)
 		}
@@ -206,10 +209,20 @@ class LocalMangaRepository @Inject constructor(
 
 	suspend fun getOutputDir(manga: Manga, fallback: File?): File? {
 		val defaultDir = fallback?.takeIfWriteable() ?: storageManager.getDefaultWriteableDir()
+		val writeableDirs = storageManager.getWriteableDirs()
+		val indexedParent = localMangaIndex.get(manga.id, withDetails = false)?.file?.parentFile
+		if (indexedParent != null) {
+			if (defaultDir != null && (indexedParent == defaultDir || indexedParent.parentFile == defaultDir)) {
+				return defaultDir
+			}
+			writeableDirs.firstOrNull { indexedParent == it || indexedParent.parentFile == it }?.let {
+				return it
+			}
+		}
 		if (defaultDir != null && LocalMangaOutput.get(defaultDir, manga) != null) {
 			return defaultDir
 		}
-		return storageManager.getWriteableDirs()
+		return writeableDirs
 			.firstOrNull {
 				LocalMangaOutput.get(it, manga) != null
 			} ?: defaultDir
@@ -227,6 +240,14 @@ class LocalMangaRepository @Inject constructor(
 					children.forEach { child ->
 						if (filter.accept(child)) {
 							child.deleteRecursively()
+						} else if (child.isDirectory && AuthorFolderResolver.isAuthorContainerDir(child)) {
+							child.withChildren { nested ->
+								nested.forEach { sub ->
+									if (filter.accept(sub)) {
+										sub.deleteRecursively()
+									}
+								}
+							}
 						}
 					}
 				}
@@ -256,7 +277,20 @@ class LocalMangaRepository @Inject constructor(
 	private suspend fun getAllFiles() = storageManager.getReadableDirs()
 		.asSequence()
 		.flatMap { dir ->
-			dir.withChildren { children -> children.filterNot { it.isHidden || it.shouldSkip() }.toList() }
+			dir.withChildren { children ->
+				children
+					.filterNot { it.isHidden || it.name.startsWith('.') || it.shouldSkip() }
+					.flatMap { child ->
+						if (child.isDirectory && AuthorFolderResolver.isAuthorContainerDir(child)) {
+							child.withChildren { nested ->
+								nested.filterNot { it.isHidden || it.name.startsWith('.') || it.shouldSkip() }.toList()
+							}
+						} else {
+							listOf(child)
+						}
+					}
+					.toList()
+			}
 		}
 
 	private fun Collection<LocalManga>.unwrap(): List<Manga> = map { it.manga }

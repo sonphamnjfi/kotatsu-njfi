@@ -75,6 +75,7 @@ import org.koitharu.kotatsu.core.util.ext.writeAllCancellable
 import org.koitharu.kotatsu.core.util.progress.RealtimeEtaEstimator
 import org.koitharu.kotatsu.download.domain.DownloadProgress
 import org.koitharu.kotatsu.download.domain.DownloadState
+import org.koitharu.kotatsu.local.data.AuthorFolderResolver
 import org.koitharu.kotatsu.local.data.LocalMangaRepository
 import org.koitharu.kotatsu.local.data.LocalStorageCache
 import org.koitharu.kotatsu.local.data.LocalStorageChanges
@@ -194,8 +195,6 @@ class DownloadWorker @AssistedInject constructor(
 				PausingReceiver.createIntentFilter(id),
 				ContextCompat.RECEIVER_NOT_EXPORTED,
 			)
-			val destination = localMangaRepository.getOutputDir(manga, task.destination)
-			checkNotNull(destination) { applicationContext.getString(R.string.cannot_find_available_storage) }
 			val tempFiles = ConcurrentLinkedQueue<File>()
 			var output: LocalMangaOutput? = null
 			try {
@@ -204,9 +203,20 @@ class DownloadWorker @AssistedInject constructor(
 						?: error("Cannot obtain remote manga instance")
 				}
 				val repo = mangaRepositoryFactory.create(manga.source)
-				val mangaDetails = if (manga.chapters.isNullOrEmpty() || manga.description.isNullOrEmpty()) repo.getDetails(manga) else manga
+				val mangaDetails = if (
+					manga.chapters.isNullOrEmpty() ||
+					manga.description.isNullOrEmpty() ||
+					(AuthorFolderResolver.shouldUseAuthorFolder(manga.source) && !AuthorFolderResolver.hasValidAuthor(manga))
+				) {
+					repo.getDetails(manga)
+				} else {
+					manga
+				}
+				val destination = localMangaRepository.getOutputDir(mangaDetails, task.destination)
+				checkNotNull(destination) { applicationContext.getString(R.string.cannot_find_available_storage) }
+				val outputRoot = resolveOutputRoot(destination, mangaDetails)
 				output = LocalMangaOutput.getOrCreate(
-					root = destination,
+					root = outputRoot,
 					manga = mangaDetails,
 					format = task.format ?: settings.preferredDownloadFormat,
 				)
@@ -303,6 +313,18 @@ class DownloadWorker @AssistedInject constructor(
 					tempFiles.forEach { it.deleteAwait() }
 				}
 			}
+		}
+	}
+
+	private suspend fun resolveOutputRoot(destination: File, manga: Manga): File {
+		val existingParent = localMangaRepository.findSavedManga(manga, withDetails = false)?.file?.parentFile
+		if (existingParent != null && (existingParent == destination || existingParent.parentFile == destination)) {
+			return existingParent
+		}
+		return if (AuthorFolderResolver.shouldUseAuthorFolder(manga.source)) {
+			AuthorFolderResolver.ensureAuthorDir(destination, manga)
+		} else {
+			destination
 		}
 	}
 

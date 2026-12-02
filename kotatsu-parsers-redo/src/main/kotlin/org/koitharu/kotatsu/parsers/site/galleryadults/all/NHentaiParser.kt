@@ -151,19 +151,26 @@ internal class NHentaiParser(context: MangaLoaderContext) :
 		val coverUrl = if (thumbStr.isNotEmpty()) "${thumbServers.random()}/$thumbStr" else ""
 
 		val tagsArr = item.optJSONArray("tags")
-		val authors = mutableSetOf<String>()
+		val artists = mutableListOf<String>()
+		val groups = mutableListOf<String>()
 		val tags = mutableSetOf<MangaTag>()
 		if (tagsArr != null) {
 			for (i in 0 until tagsArr.length()) {
 				val tagObj = tagsArr.getJSONObject(i)
 				val type = tagObj.optString("type")
 				val name = tagObj.optString("name")
-				if (type == "artist" || type == "group") {
-					authors.add(name.toTitleCase())
+				if (type == "artist" && name.isNotBlank()) {
+					artists.add(name.toTitleCase())
+				} else if (type == "group" && name.isNotBlank()) {
+					groups.add(name.toTitleCase())
 				} else if (type == "tag" || type == "category" || type == "language") {
 					tags.add(MangaTag(key = name, title = name.toTitleCase(), source = source))
 				}
 			}
+		}
+		val authors = LinkedHashSet<String>(artists.size + groups.size).apply {
+			addAll(artists)
+			addAll(groups)
 		}
 
 		return Manga(
@@ -196,7 +203,8 @@ internal class NHentaiParser(context: MangaLoaderContext) :
 		val fullTitle = englishTitle ?: japaneseTitle ?: prettyTitle ?: manga.title
 
 		val tagsArr = item.optJSONArray("tags")
-		val authors = mutableSetOf<String>()
+		val artists = mutableListOf<String>()
+		val groups = mutableListOf<String>()
 		val tags = mutableSetOf<MangaTag>()
 		var branch: String? = null
 
@@ -205,8 +213,10 @@ internal class NHentaiParser(context: MangaLoaderContext) :
 				val tagObj = tagsArr.getJSONObject(i)
 				val type = tagObj.optString("type")
 				val name = tagObj.optString("name")
-				if (type == "artist" || type == "group") {
-					authors.add(name.toTitleCase())
+				if (type == "artist" && name.isNotBlank()) {
+					artists.add(name.toTitleCase())
+				} else if (type == "group" && name.isNotBlank()) {
+					groups.add(name.toTitleCase())
 				} else if (type == "tag" || type == "category") {
 					tags.add(MangaTag(key = name, title = name.toTitleCase(), source = source))
 				} else if (type == "language") {
@@ -216,6 +226,10 @@ internal class NHentaiParser(context: MangaLoaderContext) :
 					tags.add(MangaTag(key = name, title = name.toTitleCase(), source = source))
 				}
 			}
+		}
+		val authors = LinkedHashSet<String>(artists.size + groups.size).apply {
+			addAll(artists)
+			addAll(groups)
 		}
 
 		

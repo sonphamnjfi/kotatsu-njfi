@@ -9,6 +9,7 @@ import org.koitharu.kotatsu.core.prefs.DownloadFormat
 import org.koitharu.kotatsu.core.util.ext.MimeType
 import org.koitharu.kotatsu.core.util.ext.printStackTraceDebug
 import org.koitharu.kotatsu.core.util.ext.toFileNameSafe
+import org.koitharu.kotatsu.local.data.AuthorFolderResolver
 import org.koitharu.kotatsu.local.data.input.LocalMangaParser
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaChapter
@@ -55,6 +56,13 @@ sealed class LocalMangaOutput(
 		}
 
 		suspend fun get(root: File, manga: Manga): LocalMangaOutput? = withContext(Dispatchers.IO) {
+			if (AuthorFolderResolver.shouldUseAuthorFolder(manga.source)) {
+				AuthorFolderResolver.findExistingAuthorDir(root, manga)?.let { authorDir ->
+					getImpl(authorDir, manga, onlyIfExists = true, format = DownloadFormat.AUTOMATIC)?.let {
+						return@withContext it
+					}
+				}
+			}
 			getImpl(root, manga, onlyIfExists = true, format = DownloadFormat.AUTOMATIC)
 		}
 

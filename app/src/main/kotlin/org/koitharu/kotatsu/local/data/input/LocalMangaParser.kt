@@ -27,6 +27,7 @@ import org.koitharu.kotatsu.core.util.ext.isZipUri
 import org.koitharu.kotatsu.core.util.ext.printStackTraceDebug
 import org.koitharu.kotatsu.core.util.ext.toFileNameSafe
 import org.koitharu.kotatsu.core.util.ext.toListSorted
+import org.koitharu.kotatsu.local.data.AuthorFolderResolver
 import org.koitharu.kotatsu.local.data.MangaIndex
 import org.koitharu.kotatsu.local.data.hasZipExtension
 import org.koitharu.kotatsu.local.data.isZipArchive
@@ -257,12 +258,21 @@ class LocalMangaParser(private val uri: Uri) {
 
 		suspend fun find(roots: Iterable<File>, manga: Manga): LocalMangaParser? = channelFlow {
 			val fileName = manga.title.toFileNameSafe()
+			val useAuthorFolder = AuthorFolderResolver.shouldUseAuthorFolder(manga.source)
 			for (root in roots) {
 				launch {
-					val parser = getOrNull(File(root, fileName)) ?: getOrNull(File(root, "$fileName.cbz"))
-					val info = runCatchingCancellable { parser?.getMangaInfo() }.getOrNull()
-					if (info?.id == manga.id) {
-						send(parser)
+					val searchDirs = if (useAuthorFolder) {
+						listOfNotNull(AuthorFolderResolver.findExistingAuthorDir(root, manga), root)
+					} else {
+						listOf(root)
+					}
+					for (dir in searchDirs) {
+						val parser = getOrNull(File(dir, fileName)) ?: getOrNull(File(dir, "$fileName.cbz"))
+						val info = runCatchingCancellable { parser?.getMangaInfo() }.getOrNull()
+						if (info?.id == manga.id) {
+							send(parser)
+							break
+						}
 					}
 				}
 			}

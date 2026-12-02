@@ -544,10 +544,12 @@ internal class HitomiLaParser(context: MangaLoaderContext) : AbstractMangaParser
 			.parseRaw()
 			.substringAfter("var galleryinfo = ")
 			.let(::JSONObject)
-		val author =
+		val authors =
 			json.optJSONArray("artists")
 				?.mapJSON { it.getString("artist").toCamelCase() }
-				?.joinToString()
+				?.filter { it.isNotBlank() }
+				?.toSet()
+				.orEmpty()
 
 		return manga.copy(
 			title = json.getString("title"),
@@ -559,7 +561,7 @@ internal class HitomiLaParser(context: MangaLoaderContext) : AbstractMangaParser
 
 					"https://${subDomain}tn.$cdnDomain/webpbigtn/${thumbPathFromHash(hash)}/$hash.webp"
 				},
-			authors = setOfNotNull(author),
+			authors = authors,
 			publicUrl = json.getString("galleryurl").toAbsoluteUrl(domain),
 			tags =
 				buildSet

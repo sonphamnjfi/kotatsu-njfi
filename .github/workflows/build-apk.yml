@@ -41,6 +41,13 @@ jobs:
           chmod +x gradlew
           ./gradlew publishToMavenLocal -PparsersMavenVersion="local-${GITHUB_SHA::10}" -x test --stacktrace
 
+      - name: Run author folder unit tests
+        env:
+          PARSERS_BUNDLE_KEY: none
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --tests "org.koitharu.kotatsu.local.data.AuthorFolderResolverTest" -DparsersVersionOverride="local-${GITHUB_SHA::10}" --stacktrace
+
       - name: Build Debug APK
         env:
           PARSERS_BUNDLE_KEY: none
