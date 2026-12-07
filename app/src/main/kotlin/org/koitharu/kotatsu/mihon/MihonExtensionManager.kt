@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -23,11 +24,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.koitharu.kotatsu.core.model.MangaSourceInfo
 import org.koitharu.kotatsu.core.network.BaseHttpClient
+import org.koitharu.kotatsu.core.network.DoHManager
 import org.koitharu.kotatsu.core.network.cookies.MutableCookieJar
+import org.koitharu.kotatsu.core.network.disableCertificateVerification
+import org.koitharu.kotatsu.core.network.installExtraCertificates
+import org.koitharu.kotatsu.core.network.proxy.ProxyProvider
 import org.koitharu.kotatsu.core.network.webview.WebViewExecutor
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.prefs.observeAsFlow
@@ -55,6 +62,8 @@ class MihonExtensionManager @Inject constructor(
 	@BaseHttpClient private val baseClientProvider: Provider<OkHttpClient>,
 	private val cookieJarProvider: Provider<MutableCookieJar>,
 	private val webViewExecutorProvider: Provider<WebViewExecutor>,
+	private val proxyProvider: ProxyProvider,
+	private val httpCacheProvider: Provider<Cache>,
 	private val repoStore: MihonRepoStore,
 	private val settings: AppSettings,
 ) {
@@ -81,17 +90,28 @@ class MihonExtensionManager @Inject constructor(
 			MihonExtensionRegistry.seedCachedMetadata(repoStore.getCachedMetadata())
 			Injekt.addSingletonFactory<Application> { application }
 			Injekt.addSingletonFactory<Context> { application }
-			Injekt.addSingletonFactory {
+			Injekt.addSingletonFactory<Json> {
 				Json {
 					ignoreUnknownKeys = true
 					explicitNulls = false
 				}
 			}
+			Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
 			Injekt.addSingletonFactory { webViewExecutorProvider.get() }
 			Injekt.addSingletonFactory {
 				NetworkHelper(
 					context = application,
-					baseClientProvider = { baseClientProvider.get() },
+					clientConfigurator = {
+						proxySelector(proxyProvider.selector)
+						proxyAuthenticator(proxyProvider.authenticator)
+						addInterceptor(proxyProvider.configInterceptor)
+						runCatching { dns(DoHManager(httpCacheProvider.get(), settings)) }
+						if (settings.isSSLBypassEnabled) {
+							disableCertificateVerification()
+						} else if (Looper.myLooper() != Looper.getMainLooper()) {
+							runCatching { installExtraCertificates(application) }
+						}
+					},
 					mutableCookieJarProvider = { cookieJarProvider.get() },
 					userAgentProvider = {
 						webViewExecutorProvider.get().defaultUserAgent ?: UserAgents.CHROME_MOBILE

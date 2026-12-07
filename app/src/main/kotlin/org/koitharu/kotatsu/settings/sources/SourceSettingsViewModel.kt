@@ -54,7 +54,9 @@ class SourceSettingsViewModel @Inject constructor(
 			}
 
 			is MihonMangaRepository -> {
-				browserUrl.value = repository.getHomeUrl()
+				launchJob(Dispatchers.IO) {
+					browserUrl.value = repository.getHomeUrl()
+				}
 			}
 		}
 	}

@@ -4,6 +4,10 @@ import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
+import org.koitharu.kotatsu.core.exceptions.CloudFlareBlockedException
+import org.koitharu.kotatsu.core.exceptions.CloudFlareException
+import org.koitharu.kotatsu.core.exceptions.CloudFlareProtectedException
+import org.koitharu.kotatsu.core.model.UnknownMangaSource
 import org.koitharu.kotatsu.parsers.model.ContentRating
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaChapter
@@ -11,6 +15,7 @@ import org.koitharu.kotatsu.parsers.model.MangaListFilter
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.parsers.model.MangaState
 import org.koitharu.kotatsu.parsers.model.MangaTag
+import java.io.IOException
 
 /**
  * Pure Kotlin mapper converting Mihon/Tachiyomi models to Kotatsu models (JVM unit-testable).
@@ -175,5 +180,38 @@ object MihonMangaMapper {
 		SManga.CANCELLED -> MangaState.ABANDONED
 		SManga.ON_HIATUS -> MangaState.PAUSED
 		else -> null
+	}
+
+	/**
+	 * Normalizes errors thrown by Mihon / Keiyoushi extensions:
+	 * unwraps nested [CloudFlareException]s (re-tagging with [source]) and converts non-VM [Error]s
+	 * into [IOException] so Kotatsu displays an error state instead of crashing.
+	 */
+	fun unwrapExtensionThrowable(error: Throwable, source: MangaSource): Throwable {
+		val cf = generateSequence(error) { it.cause?.takeIf { c -> c !== it } }
+			.filterIsInstance<CloudFlareException>()
+			.firstOrNull()
+		if (cf != null) {
+			return when (cf) {
+				is CloudFlareProtectedException -> if (cf.source == UnknownMangaSource) {
+					CloudFlareProtectedException(cf.url, source, cf.headers)
+				} else {
+					cf
+				}
+
+				is CloudFlareBlockedException -> if (cf.source == UnknownMangaSource) {
+					CloudFlareBlockedException(cf.url, source)
+				} else {
+					cf
+				}
+
+				else -> cf
+			}
+		}
+		return if (error is Error) {
+			IOException("Extension error (${error.javaClass.simpleName}): ${error.message ?: error.javaClass.simpleName}", error)
+		} else {
+			error
+		}
 	}
 }

@@ -1,5 +1,10 @@
 package org.koitharu.kotatsu.mihon
 
+import com.squareup.zstd.okio.zstdCompress
+import com.squareup.zstd.okio.zstdDecompress
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -8,19 +13,35 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.ParsedHttpSource
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
+import okhttp3.CompressionInterceptor
+import okhttp3.CookieJar
+import okhttp3.Gzip
+import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.brotli.Brotli
+import okhttp3.brotli.BrotliInterceptor
+import okhttp3.zstd.Zstd
+import okio.Buffer
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.koitharu.kotatsu.core.exceptions.CloudFlareBlockedException
+import org.koitharu.kotatsu.core.exceptions.CloudFlareProtectedException
 import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.MangaListFilter
 import org.koitharu.kotatsu.parsers.model.MangaState
@@ -29,6 +50,7 @@ import rx.Observable
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingletonFactory
 import uy.kohesive.injekt.api.get
+import java.io.IOException
 
 class MihonCompatBridgeTest {
 
@@ -134,6 +156,190 @@ class MihonCompatBridgeTest {
 		assertTrue((groupChildren[0] as Filter.TriState).isIncluded())
 		assertTrue((groupChildren[1] as Filter.TriState).isExcluded())
 		assertFalse((groupChildren[1] as Filter.TriState).isIncluded())
+	}
+
+	@Test
+	fun defaultClientSatisfiesKeiSourceRequirements() {
+		val client = NetworkHelper.buildDefaultClientBuilder(
+			cookieJar = CookieJar.NO_COOKIES,
+			cache = null,
+			defaultUserAgentProvider = { "TestDefaultUA/1.0" },
+		).build()
+
+		val interceptors = client.interceptors
+		assertEquals("UncaughtExceptionInterceptor", interceptors.first().javaClass.simpleName)
+		assertTrue(interceptors.any { it.javaClass.simpleName == "UserAgentInterceptor" })
+		assertEquals("CloudflareInterceptor", interceptors.last().javaClass.simpleName)
+
+		val netInterceptors = client.networkInterceptors
+		assertTrue(netInterceptors.none { it.javaClass.simpleName == "IgnoreGzipInterceptor" })
+		assertTrue(netInterceptors.none { it is BrotliInterceptor })
+
+		val derived = client.newBuilder()
+			.addInterceptor(CompressionInterceptor(Gzip, Brotli, Zstd))
+			.build()
+		assertTrue(derived.interceptors.any { it is CompressionInterceptor })
+
+		val uaCheckClient = NetworkHelper.buildDefaultClientBuilder(
+			cookieJar = CookieJar.NO_COOKIES,
+			cache = null,
+			defaultUserAgentProvider = { "TestDefaultUA/1.0" },
+		).addInterceptor { chain ->
+			val seenUa = chain.request().header("User-Agent").orEmpty()
+			Response.Builder()
+				.request(chain.request())
+				.protocol(Protocol.HTTP_1_1)
+				.code(200)
+				.message("OK")
+				.body(seenUa.toResponseBody("text/plain".toMediaType()))
+				.build()
+		}.build()
+
+		uaCheckClient.newCall(Request.Builder().url("https://example.test/default").build()).execute().use { resp ->
+			assertEquals("TestDefaultUA/1.0", resp.body.string())
+		}
+		uaCheckClient.newCall(
+			Request.Builder().url("https://example.test/custom").header("User-Agent", "CustomUA/2.0").build(),
+		).execute().use { resp ->
+			assertEquals("CustomUA/2.0", resp.body.string())
+		}
+	}
+
+	@Test
+	fun uncaughtExceptionInterceptorWrapsErrorsAndPassesIOExceptions() {
+		val ioErr = IOException("boom")
+		val cfErr = CloudFlareProtectedException("https://example.test", null, Headers.Builder().build())
+		val stateErr = IllegalStateException("bad state")
+		val linkageErr = NoSuchMethodError("missing")
+		var nextThrowable: Throwable = ioErr
+
+		val client = OkHttpClient.Builder()
+			.addInterceptor(UncaughtExceptionInterceptor())
+			.addInterceptor { throw nextThrowable }
+			.build()
+		val req = Request.Builder().url("https://example.test").build()
+
+		nextThrowable = ioErr
+		try {
+			client.newCall(req).execute()
+			fail("Expected IOException")
+		} catch (e: IOException) {
+			assertSame(ioErr, e)
+		}
+
+		nextThrowable = cfErr
+		try {
+			client.newCall(req).execute()
+			fail("Expected CloudFlareProtectedException")
+		} catch (e: CloudFlareProtectedException) {
+			assertSame(cfErr, e)
+		}
+
+		nextThrowable = stateErr
+		try {
+			client.newCall(req).execute()
+			fail("Expected IOException wrapping IllegalStateException")
+		} catch (e: IOException) {
+			assertSame(stateErr, e.cause)
+		}
+
+		nextThrowable = linkageErr
+		try {
+			client.newCall(req).execute()
+			fail("Expected IOException wrapping NoSuchMethodError")
+		} catch (e: IOException) {
+			assertSame(linkageErr, e.cause)
+		}
+	}
+
+	@Test
+	fun cloudflareInterceptorDetectsChallengeAndAllowsNormalResponses() {
+		var code = 403
+		var isChallenge = true
+		val client = OkHttpClient.Builder()
+			.addInterceptor(CloudflareInterceptor())
+			.addInterceptor { chain ->
+				Response.Builder()
+					.request(chain.request())
+					.protocol(Protocol.HTTP_1_1)
+					.code(code)
+					.message(if (code == 200) "OK" else "Forbidden")
+					.apply {
+						if (isChallenge) {
+							header("cf-mitigated", "challenge")
+							header("Server", "cloudflare")
+						}
+					}
+					.body((if (code == 200) "ok" else "challenge").toResponseBody("text/html".toMediaType()))
+					.build()
+			}
+			.build()
+
+		val req = Request.Builder().url("https://example.test/manga").build()
+		try {
+			client.newCall(req).execute()
+			fail("Expected CloudFlareProtectedException")
+		} catch (e: CloudFlareProtectedException) {
+			assertEquals("https://example.test/manga", e.url)
+		}
+
+		code = 200
+		isChallenge = false
+		client.newCall(req).execute().use { resp ->
+			assertEquals(200, resp.code)
+			assertEquals("ok", resp.body.string())
+		}
+	}
+
+	@OptIn(ExperimentalSerializationApi::class)
+	@Test
+	fun zstdAndProtoBufRuntimeWorkForExtensions() {
+		runCatching {
+			Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
+		}
+		assertNotNull(Injekt.get<ProtoBuf>())
+
+		val payload = "hello mihon keiyoushi"
+		val compressed = Buffer()
+		compressed.zstdCompress().buffer().use { sink ->
+			sink.writeUtf8(payload)
+		}
+		val decompressed = compressed.zstdDecompress().buffer().use { source ->
+			source.readUtf8()
+		}
+		assertEquals(payload, decompressed)
+	}
+
+	@Test
+	fun unwrapExtensionThrowableReTagsCloudflareAndWrapsErrors() {
+		val source = MihonMangaSource(
+			sourceId = 12345L,
+			title = "Test",
+			lang = "vi",
+			pkgName = "eu.kanade.tachiyomi.extension.vi.test",
+			isNsfwSource = false,
+			isPrivate = true,
+		)
+
+		val cfProtected = CloudFlareProtectedException(
+			url = "https://example.com",
+			source = null,
+			headers = Headers.Builder().add("User-Agent", "UA").build(),
+		)
+		val mappedProtected = MihonMangaMapper.unwrapExtensionThrowable(IOException("outer", cfProtected), source)
+		assertTrue(mappedProtected is CloudFlareProtectedException)
+		assertEquals(source, (mappedProtected as CloudFlareProtectedException).source)
+		assertEquals("UA", mappedProtected.headers["User-Agent"])
+
+		val cfBlocked = CloudFlareBlockedException("https://example.com", null)
+		val mappedBlocked = MihonMangaMapper.unwrapExtensionThrowable(IOException("outer", cfBlocked), source)
+		assertTrue(mappedBlocked is CloudFlareBlockedException)
+		assertEquals(source, (mappedBlocked as CloudFlareBlockedException).source)
+
+		val linkError = NoClassDefFoundError("com/example/Missing")
+		val mappedError = MihonMangaMapper.unwrapExtensionThrowable(linkError, source)
+		assertTrue(mappedError is IOException)
+		assertSame(linkError, mappedError.cause)
 	}
 
 	private class FakeParsedSource : ParsedHttpSource() {

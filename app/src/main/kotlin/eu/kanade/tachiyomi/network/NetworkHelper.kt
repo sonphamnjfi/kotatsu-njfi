@@ -2,9 +2,12 @@ package eu.kanade.tachiyomi.network
 
 import android.content.Context
 import android.webkit.WebSettings
-import okhttp3.Interceptor
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
+import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
+import okhttp3.Cache
+import okhttp3.CookieJar
 import okhttp3.OkHttpClient
-import okhttp3.Response
 import org.koitharu.kotatsu.core.network.cookies.MutableCookieJar
 import org.koitharu.kotatsu.parsers.network.UserAgents
 import java.io.File
@@ -13,7 +16,7 @@ import java.util.concurrent.TimeUnit
 @Suppress("UNUSED")
 class NetworkHelper(
 	private val context: Context,
-	private val baseClientProvider: (() -> OkHttpClient)? = null,
+	private val clientConfigurator: (OkHttpClient.Builder.() -> Unit)? = null,
 	mutableCookieJarProvider: (() -> MutableCookieJar?)? = null,
 	private val userAgentProvider: (() -> String)? = null,
 ) {
@@ -29,16 +32,15 @@ class NetworkHelper(
 	}
 
 	val client: OkHttpClient by lazy {
-		val base = baseClientProvider?.invoke()
-		val builder = base?.newBuilder() ?: OkHttpClient.Builder()
-			.cookieJar(cookieJar)
-			.connectTimeout(30, TimeUnit.SECONDS)
-			.readTimeout(30, TimeUnit.SECONDS)
-			.callTimeout(2, TimeUnit.MINUTES)
-			.cache(okhttp3.Cache(File(context.cacheDir, "mihon_network_cache"), 5L * 1024L * 1024L))
-		builder
-			.addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
-			.build()
+		val cache = runCatching {
+			Cache(File(context.cacheDir, "mihon_network_cache"), 5L * 1024L * 1024L)
+		}.getOrNull()
+		buildDefaultClientBuilder(
+			cookieJar = cookieJar,
+			cache = cache,
+			defaultUserAgentProvider = ::defaultUserAgentProvider,
+			clientConfigurator = clientConfigurator,
+		).build()
 	}
 
 	@Deprecated("The regular client handles Cloudflare by default")
@@ -50,20 +52,28 @@ class NetworkHelper(
 		return if (!custom.isNullOrEmpty()) custom else fallbackUserAgent
 	}
 
-	private class UserAgentInterceptor(
-		private val defaultUserAgentProvider: () -> String,
-	) : Interceptor {
+	internal companion object {
 
-		override fun intercept(chain: Interceptor.Chain): Response {
-			val request = chain.request()
-			if (request.header("User-Agent") != null) {
-				return chain.proceed(request)
+		fun buildDefaultClientBuilder(
+			cookieJar: CookieJar,
+			cache: Cache?,
+			defaultUserAgentProvider: () -> String,
+			clientConfigurator: (OkHttpClient.Builder.() -> Unit)? = null,
+		): OkHttpClient.Builder = OkHttpClient.Builder()
+			.cookieJar(cookieJar)
+			.connectTimeout(30, TimeUnit.SECONDS)
+			.readTimeout(30, TimeUnit.SECONDS)
+			.callTimeout(2, TimeUnit.MINUTES)
+			.apply {
+				if (cache != null) {
+					cache(cache)
+				}
 			}
-			val ua = defaultUserAgentProvider()
-			val newRequest = request.newBuilder()
-				.header("User-Agent", ua)
-				.build()
-			return chain.proceed(newRequest)
-		}
+			.addInterceptor(UncaughtExceptionInterceptor())
+			.addInterceptor(UserAgentInterceptor(defaultUserAgentProvider))
+			.apply {
+				clientConfigurator?.invoke(this)
+			}
+			.addInterceptor(CloudflareInterceptor())
 	}
 }

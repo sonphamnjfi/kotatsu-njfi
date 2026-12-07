@@ -38,7 +38,18 @@ class CommonHeadersInterceptor @Inject constructor(
 		if (unwrappedSource is MihonMangaSource) {
 			val mihonRepo = mangaRepositoryFactoryLazy.get().create(unwrappedSource) as? MihonMangaRepository
 			if (mihonRepo != null) {
-				return mihonRepo.executeImageRequest(request)
+				return try {
+					mihonRepo.executeImageRequest(request)
+				} catch (e: IOException) {
+					throw e
+				} catch (e: VirtualMachineError) {
+					throw e
+				} catch (e: InterruptedException) {
+					Thread.currentThread().interrupt()
+					throw IOException("Mihon image request interrupted", e)
+				} catch (e: Throwable) {
+					throw IOException("Mihon image request failed: ${e.message ?: e.javaClass.simpleName}", e)
+				}
 			}
 		}
 		val repository = if (unwrappedSource is ParserMangaSource) {

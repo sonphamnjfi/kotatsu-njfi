@@ -277,11 +277,17 @@ dependencies {
 	ksp libs.androidx.room.compiler
 
 	implementation libs.okhttp
+	implementation libs.okhttp.brotli
+	implementation libs.okhttp.zstd
 	implementation libs.okhttp.tls
 	implementation libs.okhttp.dnsoverhttps
 	implementation libs.okio
+	implementation libs.zstd.kmp.okio
 	implementation libs.kotlinx.serialization.json
 	implementation libs.kotlinx.serialization.json.okio
+	implementation libs.kotlinx.serialization.protobuf
+	implementation libs.jsoup
+	implementation libs.quickjs.android
 	implementation libs.injekt.core
 	implementation libs.rxjava
 

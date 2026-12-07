@@ -8,16 +8,16 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.Response
 import org.koitharu.kotatsu.core.cache.MemoryContentCache
-import org.koitharu.kotatsu.core.exceptions.CloudFlareBlockedException
-import org.koitharu.kotatsu.core.exceptions.CloudFlareProtectedException
 import org.koitharu.kotatsu.core.exceptions.UnsupportedSourceException
-import org.koitharu.kotatsu.core.model.UnknownMangaSource
 import org.koitharu.kotatsu.core.network.CommonHeaders
 import org.koitharu.kotatsu.core.parser.CachingMangaRepository
 import org.koitharu.kotatsu.mihon.model.MihonMangaSource
@@ -29,7 +29,6 @@ import org.koitharu.kotatsu.parsers.model.MangaListFilterCapabilities
 import org.koitharu.kotatsu.parsers.model.MangaListFilterOptions
 import org.koitharu.kotatsu.parsers.model.MangaPage
 import org.koitharu.kotatsu.parsers.model.SortOrder
-import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,6 +40,7 @@ class MihonMangaRepository(
 ) : CachingMangaRepository(cache) {
 
 	private val pageStates = ConcurrentHashMap<QueryKey, PageCursor>()
+	private val updateLocks = ConcurrentHashMap<String, Mutex>()
 	private val cachedPagesById = LruCache<Long, Page>(1024)
 	private val cachedPagesByImageUrl = LruCache<String, Page>(1024)
 	private val chapterCache = LruCache<Long, SChapter>(512)
@@ -87,7 +87,7 @@ class MihonMangaRepository(
 		val isNsfw = source.isNsfwSource
 		val httpSource = catalogue as? HttpSource
 		val mangasPage = withContext(Dispatchers.IO) {
-			wrapCloudflare {
+			wrapExtensionCall {
 				when {
 					query.isNotEmpty() || hasFilterOptions -> {
 						val filters = MihonMangaMapper.applyFilterToMihonList(
@@ -137,13 +137,15 @@ class MihonMangaRepository(
 			thumbnail_url = manga.coverUrl
 		}
 		val update = withContext(Dispatchers.IO) {
-			wrapCloudflare {
-				catalogue.getMangaUpdate(
-					manga = sManga,
-					chapters = emptyList(),
-					fetchDetails = true,
-					fetchChapters = true,
-				)
+			updateLocks.computeIfAbsent(manga.url) { Mutex() }.withLock {
+				wrapExtensionCall {
+					catalogue.getMangaUpdate(
+						manga = sManga,
+						chapters = emptyList(),
+						fetchDetails = true,
+						fetchChapters = true,
+					)
+				}
 			}
 		}
 		val updatedSManga = update.manga.apply {
@@ -183,7 +185,7 @@ class MihonMangaRepository(
 			date_upload = chapter.uploadDate
 		})
 		val rawPages = withContext(Dispatchers.IO) {
-			wrapCloudflare {
+			wrapExtensionCall {
 				catalogue.getPageList(sChapter)
 			}
 		}
@@ -219,7 +221,7 @@ class MihonMangaRepository(
 		}
 		val target = mihonPage ?: Page(index = 0, url = page.url)
 		val resolved = withContext(Dispatchers.IO) {
-			wrapCloudflare {
+			wrapExtensionCall {
 				catalogue.getImageUrl(target)
 			}
 		}
@@ -232,13 +234,26 @@ class MihonMangaRepository(
 	}
 
 	override suspend fun getFilterOptions(): MangaListFilterOptions {
-		val catalogue = extensionManager.resolveCatalogueSource(source.sourceId)
-			?: return MangaListFilterOptions()
-		val tags = runCatchingCancellable {
+		val catalogue = try {
+			extensionManager.resolveCatalogueSource(source.sourceId)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: VirtualMachineError) {
+			throw e
+		} catch (_: Throwable) {
+			null
+		} ?: return MangaListFilterOptions()
+		val tags = try {
 			withContext(Dispatchers.IO) {
 				MihonMangaMapper.extractFilterTags(catalogue.getFilterList(), source)
 			}
-		}.getOrDefault(emptySet())
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: VirtualMachineError) {
+			throw e
+		} catch (_: Throwable) {
+			emptySet()
+		}
 		return MangaListFilterOptions(availableTags = tags)
 	}
 
@@ -295,8 +310,16 @@ class MihonMangaRepository(
 			}
 			builder.removeHeader(CommonHeaders.MANGA_SOURCE).build()
 		} else {
+			val safeHeaders = runCatching { httpSource.headers }.getOrNull()
 			incoming.newBuilder()
-				.headers(httpSource.headers)
+				.apply {
+					if (safeHeaders != null) {
+						headers(safeHeaders)
+					}
+					if (incoming.header("Cache-Control") == null) {
+						header("Cache-Control", "no-store")
+					}
+				}
 				.removeHeader(CommonHeaders.MANGA_SOURCE)
 				.build()
 		}
@@ -309,19 +332,15 @@ class MihonMangaRepository(
 			?: throw UnsupportedSourceException("Mihon extension is not installed or failed to load: ${source.title}", null)
 	}
 
-	private inline fun <T> wrapCloudflare(block: () -> T): T {
+	private inline fun <T> wrapExtensionCall(block: () -> T): T {
 		return try {
 			block()
-		} catch (e: CloudFlareProtectedException) {
-			if (e.source == UnknownMangaSource) {
-				throw CloudFlareProtectedException(e.url, source, e.headers)
-			}
+		} catch (e: CancellationException) {
 			throw e
-		} catch (e: CloudFlareBlockedException) {
-			if (e.source == UnknownMangaSource) {
-				throw CloudFlareBlockedException(e.url, source)
-			}
+		} catch (e: VirtualMachineError) {
 			throw e
+		} catch (e: Throwable) {
+			throw MihonMangaMapper.unwrapExtensionThrowable(e, source)
 		}
 	}
 

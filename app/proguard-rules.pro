@@ -37,3 +37,8 @@
 -keep class tachiyomi.** { *; }
 -keep class uy.kohesive.injekt.** { *; }
 -keep class rx.** { *; }
+-keep class okhttp3.brotli.** { *; }
+-keep class okhttp3.zstd.** { *; }
+-keep class com.squareup.zstd.** { *; }
+-keep class kotlinx.serialization.protobuf.** { *; }
+-keep class me.zhanghai.android.quickjs.** { *; }

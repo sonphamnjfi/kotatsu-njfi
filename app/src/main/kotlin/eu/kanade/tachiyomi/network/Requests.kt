@@ -38,6 +38,13 @@ fun POST(
 	headers: Headers = DEFAULT_HEADERS,
 	body: RequestBody = DEFAULT_BODY,
 	cache: CacheControl = DEFAULT_CACHE_CONTROL,
+): Request = POST(url.toHttpUrl(), headers, body, cache)
+
+fun POST(
+	url: HttpUrl,
+	headers: Headers = DEFAULT_HEADERS,
+	body: RequestBody = DEFAULT_BODY,
+	cache: CacheControl = DEFAULT_CACHE_CONTROL,
 ): Request {
 	return Request.Builder()
 		.url(url)
@@ -52,6 +59,13 @@ fun PUT(
 	headers: Headers = DEFAULT_HEADERS,
 	body: RequestBody = DEFAULT_BODY,
 	cache: CacheControl = DEFAULT_CACHE_CONTROL,
+): Request = PUT(url.toHttpUrl(), headers, body, cache)
+
+fun PUT(
+	url: HttpUrl,
+	headers: Headers = DEFAULT_HEADERS,
+	body: RequestBody = DEFAULT_BODY,
+	cache: CacheControl = DEFAULT_CACHE_CONTROL,
 ): Request {
 	return Request.Builder()
 		.url(url)
@@ -63,6 +77,13 @@ fun PUT(
 
 fun DELETE(
 	url: String,
+	headers: Headers = DEFAULT_HEADERS,
+	body: RequestBody = DEFAULT_BODY,
+	cache: CacheControl = DEFAULT_CACHE_CONTROL,
+): Request = DELETE(url.toHttpUrl(), headers, body, cache)
+
+fun DELETE(
+	url: HttpUrl,
 	headers: Headers = DEFAULT_HEADERS,
 	body: RequestBody = DEFAULT_BODY,
 	cache: CacheControl = DEFAULT_CACHE_CONTROL,
