@@ -7,15 +7,13 @@ import okhttp3.HttpUrl
 import org.koitharu.kotatsu.core.network.cookies.MutableCookieJar
 
 class AndroidCookieJar internal constructor(
-	delegateProvider: (() -> MutableCookieJar?)? = null,
+	delegateProvider: () -> MutableCookieJar?,
 ) : CookieJar {
 
-	constructor() : this(null)
-
-	constructor(delegate: MutableCookieJar?) : this({ delegate })
+	constructor() : this({ null })
 
 	private val delegate: MutableCookieJar? by lazy {
-		delegateProvider?.invoke()
+		delegateProvider.invoke()
 	}
 
 	private val manager: CookieManager? by lazy {

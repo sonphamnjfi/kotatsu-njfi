@@ -105,7 +105,7 @@ class MangaSourcesRepository @Inject constructor(
 		assimilateNewSources()
 		val skipNsfw = settings.isNsfwContentDisabled
 		val deleted = settings.deletedSources
-		val result = dao.findAllPinned().mapNotNullTo(LinkedHashSet()) { entity ->
+		val result = dao.findAllPinned().mapNotNullTo(LinkedHashSet<MangaSource>()) { entity ->
 			if (entity.source in deleted) return@mapNotNullTo null
 			entity.source.toMangaSourceOrNull()?.takeUnless { x -> skipNsfw && x.isNsfw() }
 		}

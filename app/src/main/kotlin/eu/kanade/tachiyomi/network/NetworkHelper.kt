@@ -20,7 +20,7 @@ class NetworkHelper(
 
 	constructor(context: Context) : this(context, null, null, null)
 
-	val cookieJar = AndroidCookieJar(mutableCookieJarProvider)
+	val cookieJar = AndroidCookieJar { mutableCookieJarProvider?.invoke() }
 
 	private val fallbackUserAgent: String by lazy {
 		runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
