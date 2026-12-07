@@ -26,12 +26,16 @@ import org.koitharu.kotatsu.core.db.entity.MangaSourceEntity
 import org.koitharu.kotatsu.core.model.MangaSourceInfo
 import org.koitharu.kotatsu.core.model.getTitle
 import org.koitharu.kotatsu.core.model.isNsfw
+import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.core.parser.bundle.ActiveParsers
 import org.koitharu.kotatsu.core.parser.external.ExternalMangaSource
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.prefs.observeAsFlow
 import org.koitharu.kotatsu.core.ui.util.ReversibleHandle
 import org.koitharu.kotatsu.core.util.ext.flattenLatest
+import org.koitharu.kotatsu.mihon.MihonExtensionManager
+import org.koitharu.kotatsu.mihon.MihonExtensionRegistry
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.ContentType
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.model.MangaSource
@@ -55,6 +59,7 @@ class MangaSourcesRepository @Inject constructor(
 	 * has no use for score ordering. Dagger ignores the default and injects the real instance.
 	 */
 	private val sourceRanker: SourceRanker? = null,
+	private val mihonExtensionManager: MihonExtensionManager? = null,
 ) {
 
 	/** The [ActiveParsers.generation] whose sources the table has been brought up to. */
@@ -62,19 +67,36 @@ class MangaSourcesRepository @Inject constructor(
 	private val dao: MangaSourcesDao
 		get() = db.getSourcesDao()
 
-	/** The sources of the parsers in use. Not a list to keep: newer parsers can come with others, at any time. */
-	val allMangaSources: Set<ParserMangaSource>
+	val allBuiltInSourcesUnfiltered: Set<ParserMangaSource>
 		get() = ActiveParsers.workingSources
+
+	/** The sources of the parsers in use, excluding user-deleted built-in sources. */
+	val allMangaSources: Set<ParserMangaSource>
+		get() {
+			val deleted = settings.deletedSources
+			val working = ActiveParsers.workingSources
+			return if (deleted.isEmpty()) {
+				working
+			} else {
+				working.filterTo(LinkedHashSet(working.size)) { it.name !in deleted }
+			}
+		}
 
 	suspend fun getEnabledSources(): List<MangaSource> {
 		assimilateNewSources()
 		val order = settings.sourcesSortOrder
-		return dao.findAll(!settings.isAllSourcesEnabled, order).toSources(settings.isNsfwContentDisabled, order)
+		val deleted = settings.deletedSources
+		val skipNsfw = settings.isNsfwContentDisabled
+		return dao.findAll(!settings.isAllSourcesEnabled, order).toSources(skipNsfw, order, deleted)
 			.let { enabled ->
 				val external = getExternalSources()
-				val list = ArrayList<MangaSourceInfo>(enabled.size + external.size)
+				val mihon = mihonExtensionManager?.getEnabledMihonSources(skipNsfw).orEmpty()
+				val list = ArrayList<MangaSourceInfo>(enabled.size + external.size + mihon.size)
 				external.mapTo(list) { MangaSourceInfo(it, isEnabled = true, isPinned = true) }
-				list.addAll(enabled)
+				mihon.filterTo(list) { it.isPinned }
+				enabled.filterTo(list) { it.isPinned }
+				mihon.filterTo(list) { !it.isPinned }
+				enabled.filterTo(list) { !it.isPinned }
 				list
 			}
 	}
@@ -82,14 +104,22 @@ class MangaSourcesRepository @Inject constructor(
 	suspend fun getPinnedSources(): Set<MangaSource> {
 		assimilateNewSources()
 		val skipNsfw = settings.isNsfwContentDisabled
-		return dao.findAllPinned().mapNotNullToSet {
-			it.source.toMangaSourceOrNull()?.takeUnless { x -> skipNsfw && x.isNsfw() }
+		val deleted = settings.deletedSources
+		val result = dao.findAllPinned().mapNotNullTo(LinkedHashSet()) { entity ->
+			if (entity.source in deleted) return@mapNotNullTo null
+			entity.source.toMangaSourceOrNull()?.takeUnless { x -> skipNsfw && x.isNsfw() }
 		}
+		mihonExtensionManager?.getEnabledMihonSources(skipNsfw)?.forEach { info ->
+			if (info.isPinned) {
+				result.add(info.mangaSource)
+			}
+		}
+		return result
 	}
 
 	suspend fun getTopSources(limit: Int): List<MangaSource> {
 		assimilateNewSources()
-		return dao.findLastUsed(limit).toSources(settings.isNsfwContentDisabled, null)
+		return dao.findLastUsed(limit).toSources(settings.isNsfwContentDisabled, null, settings.deletedSources)
 	}
 
 	suspend fun getDisabledSources(): Set<MangaSource> {
@@ -126,6 +156,7 @@ class MangaSourcesRepository @Inject constructor(
 		val sources = entities.toSources(
 			skipNsfwSources = settings.isNsfwContentDisabled,
 			sortOrder = sortOrder,
+			deletedNames = settings.deletedSources,
 		).run {
 			mapNotNullTo(ArrayList(size)) { it.mangaSource as? ParserMangaSource }
 		}
@@ -147,7 +178,16 @@ class MangaSourcesRepository @Inject constructor(
 	}
 
 	fun observeIsEnabled(source: MangaSource): Flow<Boolean> {
-		return dao.observeIsEnabled(source.name).onStart { assimilateNewSources() }
+		val mihon = source.unwrap() as? MihonMangaSource
+		if (mihon != null && mihonExtensionManager != null) {
+			return mihonExtensionManager.observeIsEnabled(mihon.sourceId)
+		}
+		return combine(
+			dao.observeIsEnabled(source.name),
+			observeDeletedSources(),
+		) { enabled, deleted ->
+			enabled && source.name !in deleted
+		}.onStart { assimilateNewSources() }
 	}
 
 	fun observeEnabledSourcesCount(): Flow<Int> {
@@ -157,10 +197,14 @@ class MangaSourcesRepository @Inject constructor(
 				dao.observeAll(!isAllSourcesEnabled, SourcesSortOrder.MANUAL)
 			},
 			observeParsers(),
-		) { skipNsfw, sources, _ ->
-			sources.count {
-				it.source.toMangaSourceOrNull()?.let { s -> !skipNsfw || !s.isNsfw() } == true
+			observeDeletedSources(),
+			observeMihonSources(),
+		) { skipNsfw, sources, _, deleted, mihon ->
+			val parserCount = sources.count { entity ->
+				entity.source !in deleted &&
+					entity.source.toMangaSourceOrNull()?.let { s -> !skipNsfw || !s.isNsfw() } == true
 			}
+			parserCount + mihon.size
 		}.distinctUntilChanged().onStart { assimilateNewSources() }
 	}
 
@@ -171,10 +215,11 @@ class MangaSourcesRepository @Inject constructor(
 				dao.observeAll(!isAllSourcesEnabled, SourcesSortOrder.MANUAL)
 			},
 			observeParsers(),
-		) { skipNsfw, enabledSources, _ ->
+			observeDeletedSources(),
+		) { skipNsfw, enabledSources, _, deleted ->
 			val enabled = enabledSources.mapToSet { it.source }
-			allMangaSources.count { x ->
-				x.name !in enabled && (!skipNsfw || !x.isNsfw())
+			allBuiltInSourcesUnfiltered.count { x ->
+				x.name !in deleted && x.name !in enabled && (!skipNsfw || !x.isNsfw())
 			}
 		}.distinctUntilChanged().onStart { assimilateNewSources() }
 	}
@@ -184,30 +229,40 @@ class MangaSourcesRepository @Inject constructor(
 		observeAllEnabled(),
 		observeSortOrder(),
 		observeParsers(),
-	) { skipNsfw, allEnabled, order, _ ->
+		observeDeletedSources(),
+	) { skipNsfw, allEnabled, order, _, deleted ->
 		// Re-emits when a score download lands, so the order and the flames update without waiting
 		// for the sources table to change. Local stats are left out on purpose: they change on every
 		// search, and the list reshuffling under the user's finger would be worse than slightly stale.
 		combine(dao.observeAll(!allEnabled, order), observeScoreUpdates()) { entities, _ -> entities }.map {
-			it.toSources(skipNsfw, order).sortedByScoreIfNeeded(order)
+			it.toSources(skipNsfw, order, deleted).sortedByScoreIfNeeded(order)
 		}
 	}.flattenLatest()
 		.onStart { assimilateNewSources() }
 		.combine(observeExternalSources()) { enabled, external ->
-			val list = ArrayList<MangaSourceInfo>(enabled.size + external.size)
+			external to enabled
+		}
+		.combine(observeMihonSources()) { (external, enabled), mihon ->
+			val list = ArrayList<MangaSourceInfo>(enabled.size + external.size + mihon.size)
 			external.mapTo(list) { MangaSourceInfo(it, isEnabled = true, isPinned = true) }
-			list.addAll(enabled)
+			mihon.filterTo(list) { it.isPinned }
+			enabled.filterTo(list) { it.isPinned }
+			mihon.filterTo(list) { !it.isPinned }
+			enabled.filterTo(list) { !it.isPinned }
 			list
 		}
 
 	fun observeAll(): Flow<List<Pair<MangaSource, Boolean>>> = combine(
 		dao.observeAll(),
 		observeParsers(),
-	) { entities, _ ->
+		observeDeletedSources(),
+	) { entities, _, deleted ->
+		val available = allMangaSources
 		val result = ArrayList<Pair<MangaSource, Boolean>>(entities.size)
 		for (entity in entities) {
+			if (entity.source in deleted) continue
 			val source = entity.source.toMangaSourceOrNull() ?: continue
-			if (source in allMangaSources) {
+			if (source in available) {
 				result.add(source to entity.isEnabled)
 			}
 		}
@@ -245,8 +300,12 @@ class MangaSourcesRepository @Inject constructor(
 		}
 	}
 
-	fun observeHasNewSources(): Flow<Boolean> = combine(observeIsNsfwDisabled(), observeParsers()) { skipNsfw, _ ->
-		val sources = dao.findAllFromVersion(BuildConfig.VERSION_CODE).toSources(skipNsfw, null)
+	fun observeHasNewSources(): Flow<Boolean> = combine(
+		observeIsNsfwDisabled(),
+		observeParsers(),
+		observeDeletedSources(),
+	) { skipNsfw, _, deleted ->
+		val sources = dao.findAllFromVersion(BuildConfig.VERSION_CODE).toSources(skipNsfw, null, deleted)
 		sources.isNotEmpty() && sources.size != allMangaSources.size
 	}.onStart { assimilateNewSources() }
 
@@ -255,9 +314,10 @@ class MangaSourcesRepository @Inject constructor(
 		observeIsNsfwDisabled(),
 		settings.observeAsFlow(AppSettings.KEY_SOURCES_NEW_DOWNLOADED) { hasNewDownloadedSources },
 		observeParsers(),
-	) { version, skipNsfw, hasDownloaded, _ ->
+		observeDeletedSources(),
+	) { version, skipNsfw, hasDownloaded, _, deleted ->
 		if (version < BuildConfig.VERSION_CODE) {
-			val sources = dao.findAllFromVersion(version).toSources(skipNsfw, null)
+			val sources = dao.findAllFromVersion(version).toSources(skipNsfw, null, deleted)
 			sources.isNotEmpty()
 		} else {
 			hasDownloaded
@@ -267,6 +327,69 @@ class MangaSourcesRepository @Inject constructor(
 	fun clearNewSourcesBadge() {
 		settings.sourcesVersion = BuildConfig.VERSION_CODE
 		settings.hasNewDownloadedSources = false
+	}
+
+	fun observeDeletedSources(): Flow<Set<String>> = settings.observeAsFlow(AppSettings.KEY_SOURCES_DELETED) {
+		deletedSources
+	}
+
+	fun observeDeletedSourcesCount(): Flow<Int> = observeDeletedSources().map { deleted ->
+		val allNames = allBuiltInSourcesUnfiltered.mapToSet { it.name }
+		deleted.count { it in allNames }
+	}.distinctUntilChanged()
+
+	fun getDeletedBuiltInSources(): List<ParserMangaSource> {
+		val deleted = settings.deletedSources
+		if (deleted.isEmpty()) return emptyList()
+		return allBuiltInSourcesUnfiltered
+			.filter { it.name in deleted }
+			.sortedBy { it.getTitle(context).lowercase() }
+	}
+
+	suspend fun deleteBuiltInSources(sources: Collection<MangaSource>): ReversibleHandle {
+		val names = sources.mapNotNullTo(LinkedHashSet()) { (it.unwrap() as? ParserMangaSource)?.name }
+		if (names.isEmpty()) {
+			return ReversibleHandle { }
+		}
+		settings.deletedSources = settings.deletedSources + names
+		db.withTransaction {
+			for (name in names) {
+				dao.setEnabled(name, false)
+				dao.setPinned(name, false)
+			}
+		}
+		return ReversibleHandle {
+			restoreDeletedSources(names)
+		}
+	}
+
+	suspend fun restoreDeletedSources(names: Collection<String>) {
+		if (names.isEmpty()) return
+		val nameSet = names.toSet()
+		settings.deletedSources = settings.deletedSources - nameSet
+		if (!settings.isAllSourcesEnabled) {
+			db.withTransaction {
+				for (name in nameSet) {
+					dao.setEnabled(name, true)
+				}
+			}
+		}
+	}
+
+	suspend fun restoreAllDeletedSources() {
+		val deleted = settings.deletedSources
+		if (deleted.isEmpty()) return
+		settings.deletedSources = emptySet()
+		if (!settings.isAllSourcesEnabled) {
+			val builtInNames = allBuiltInSourcesUnfiltered.mapToSet { it.name }
+			db.withTransaction {
+				for (name in deleted) {
+					if (name in builtInNames) {
+						dao.setEnabled(name, true)
+					}
+				}
+			}
+		}
 	}
 
 	/**
@@ -326,7 +449,7 @@ class MangaSourcesRepository @Inject constructor(
 	suspend fun setIsPinned(sources: Collection<MangaSource>, isPinned: Boolean): ReversibleHandle {
 		setSourcesPinnedImpl(sources, isPinned)
 		return ReversibleHandle {
-			setSourcesEnabledImpl(sources, !isPinned)
+			setSourcesPinnedImpl(sources, !isPinned)
 		}
 	}
 
@@ -337,12 +460,18 @@ class MangaSourcesRepository @Inject constructor(
 	}
 
 	private suspend fun setSourcesEnabledImpl(sources: Collection<MangaSource>, isEnabled: Boolean) {
-		if (sources.size == 1) { // fast path
-			dao.setEnabled(sources.first().name, isEnabled)
+		val mihon = sources.mapNotNull { it.unwrap() as? MihonMangaSource }
+		val parser = sources.filterNot { it.unwrap() is MihonMangaSource }
+		if (mihon.isNotEmpty()) {
+			mihonExtensionManager?.setSourcesEnabled(mihon, isEnabled)
+		}
+		if (parser.isEmpty()) return
+		if (parser.size == 1) { // fast path
+			dao.setEnabled(parser.first().name, isEnabled)
 			return
 		}
 		db.withTransaction {
-			for (source in sources) {
+			for (source in parser) {
 				dao.setEnabled(source.name, isEnabled)
 			}
 		}
@@ -358,12 +487,18 @@ class MangaSourcesRepository @Inject constructor(
 	}
 
 	private suspend fun setSourcesPinnedImpl(sources: Collection<MangaSource>, isPinned: Boolean) {
-		if (sources.size == 1) { // fast path
-			dao.setPinned(sources.first().name, isPinned)
+		val mihon = sources.mapNotNull { it.unwrap() as? MihonMangaSource }
+		val parser = sources.filterNot { it.unwrap() is MihonMangaSource }
+		if (mihon.isNotEmpty()) {
+			mihonExtensionManager?.setSourcesPinned(mihon, isPinned)
+		}
+		if (parser.isEmpty()) return
+		if (parser.size == 1) { // fast path
+			dao.setPinned(parser.first().name, isPinned)
 			return
 		}
 		db.withTransaction {
-			for (source in sources) {
+			for (source in parser) {
 				dao.setPinned(source.name, isPinned)
 			}
 		}
@@ -407,18 +542,26 @@ class MangaSourcesRepository @Inject constructor(
 		)
 	}
 
+	private fun observeMihonSources(): Flow<List<MangaSourceInfo>> {
+		return mihonExtensionManager?.observeEnabledMihonSources(observeIsNsfwDisabled())
+			?: flowOf(emptyList())
+	}
+
 	private fun List<MangaSourceEntity>.toSources(
 		skipNsfwSources: Boolean,
 		sortOrder: SourcesSortOrder?,
+		deletedNames: Set<String>,
 	): MutableList<MangaSourceInfo> {
 		val isAllEnabled = settings.isAllSourcesEnabled
+		val available = allMangaSources
 		val result = ArrayList<MangaSourceInfo>(size)
 		for (entity in this) {
+			if (entity.source in deletedNames) continue
 			val source = entity.source.toMangaSourceOrNull() ?: continue
 			if (skipNsfwSources && source.isNsfw()) {
 				continue
 			}
-			if (source in allMangaSources) {
+			if (source in available) {
 				result.add(
 					MangaSourceInfo(
 						mangaSource = source,

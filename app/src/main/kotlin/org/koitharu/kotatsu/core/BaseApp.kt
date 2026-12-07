@@ -70,6 +70,9 @@ open class BaseApp : Application(), Configuration.Provider {
 	lateinit var parsersUpdater: ParsersUpdater
 
 	@Inject
+	lateinit var mihonExtensionManager: org.koitharu.kotatsu.mihon.MihonExtensionManager
+
+	@Inject
 	lateinit var localMangaIndexProvider: Provider<LocalMangaIndex>
 
 	@Inject
@@ -89,6 +92,7 @@ open class BaseApp : Application(), Configuration.Provider {
 		}
 		// Before anything gets to ask which sources there are: the answer is in the parsers kept from the last run
 		parsersUpdater.start(this)
+		mihonExtensionManager.initInjekt(this)
 		// The app process is the one that can hang, so ANR reporting is armed here. Everything else
 		// Sentry could do stays off; see SentryInitializer.
 		SentryInitializer.ensureInitialized(this, enableAnr = true)

@@ -69,13 +69,13 @@ class SourcesCatalogViewModel @Inject constructor(
 		get() = activePresetId != 0L
 
 	val content: StateFlow<List<ListModel>> = combine(
-		searchQuery,
-		appliedFilter,
+		combine(searchQuery, appliedFilter, ::Pair),
 		presetSources,
 		db.invalidationTrackerFlow(TABLE_SOURCES),
 		// Re-rank when a score download lands, not only when the sources table changes.
 		sourceRanker.observeScores(),
-	) { q, f, ps, _, _ ->
+		repository.observeDeletedSources(),
+	) { (q, f), ps, _, _, _ ->
 		buildSourcesList(f, q, ps)
 	}.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, listOf(LoadingState()))
 
@@ -99,6 +99,13 @@ class SourcesCatalogViewModel @Inject constructor(
 		launchJob(Dispatchers.Default) {
 			val rollback = repository.setSourcesEnabled(setOf(source), true)
 			onActionDone.call(ReversibleAction(R.string.source_enabled, rollback))
+		}
+	}
+
+	fun deleteSource(source: MangaSource) {
+		launchJob(Dispatchers.Default) {
+			val rollback = repository.deleteBuiltInSources(setOf(source))
+			onActionDone.call(ReversibleAction(R.string.source_deleted, rollback))
 		}
 	}
 

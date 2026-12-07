@@ -24,6 +24,7 @@ import org.koitharu.kotatsu.core.ui.util.ReversibleActionObserver
 import org.koitharu.kotatsu.core.util.ext.observe
 import org.koitharu.kotatsu.core.util.ext.observeEvent
 import org.koitharu.kotatsu.core.util.ext.withArgs
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import java.io.File
 
@@ -41,20 +42,29 @@ class SourceSettingsFragment : BasePreferenceFragment(0), Preference.OnPreferenc
 	}
 
 	override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-		preferenceManager.sharedPreferencesName = viewModel.source.name.replace(File.separatorChar, '$')
+		val mihonSource = viewModel.source as? MihonMangaSource
+		preferenceManager.sharedPreferencesName = if (mihonSource != null) {
+			"source_${mihonSource.sourceId}"
+		} else {
+			viewModel.source.name.replace(File.separatorChar, '$')
+		}
 		addPreferencesFromResource(R.xml.pref_source)
 		addPreferencesFromRepository(viewModel.repository)
 		val isValidSource = viewModel.repository !is EmptyMangaRepository
 
 		findPreference<SwitchPreferenceCompat>(KEY_ENABLE)?.run {
-			isVisible = isValidSource && !settings.isAllSourcesEnabled
+			isVisible = isValidSource && (!settings.isAllSourcesEnabled || mihonSource != null)
 			onPreferenceChangeListener = this@SourceSettingsFragment
 		}
 		findPreference<Preference>(KEY_AUTH)?.run {
 			val authProvider = (viewModel.repository as? ParserMangaRepository)?.getAuthProvider()
 			isVisible = authProvider != null
 		}
-		findPreference<Preference>(SourceSettings.KEY_SLOWDOWN)?.isVisible = isValidSource
+		findPreference<Preference>(SourceSettings.KEY_SLOWDOWN)?.isVisible = isValidSource && mihonSource == null
+		if (mihonSource != null) {
+			findPreference<Preference>(SourceSettings.KEY_NO_CAPTCHA)?.isVisible = false
+			findPreference<Preference>(SourceSettings.KEY_NO_AUTO_CAPTCHA)?.isVisible = false
+		}
 	}
 
 	override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

@@ -3,12 +3,15 @@ package org.koitharu.kotatsu.settings.sources
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
+import android.widget.Toast
 import androidx.fragment.app.viewModels
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.TwoStatePreference
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.AndroidEntryPoint
 import org.koitharu.kotatsu.R
+import org.koitharu.kotatsu.core.model.getTitle
 import org.koitharu.kotatsu.core.nav.router
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.ui.BasePreferenceFragment
@@ -55,6 +58,17 @@ class SourcesSettingsFragment : BasePreferenceFragment(R.string.remote_sources),
 				}
 			}
 		}
+		findPreference<Preference>(AppSettings.KEY_MIHON_EXTENSIONS)?.let { pref ->
+			viewModel.installedExtensionsCount.observe(viewLifecycleOwner) { count ->
+				pref.summary = getString(R.string.mihon_extensions_summary, count)
+			}
+		}
+		findPreference<Preference>(AppSettings.KEY_SOURCES_DELETED)?.let { pref ->
+			viewModel.deletedSourcesCount.observe(viewLifecycleOwner) { count ->
+				pref.isVisible = count > 0
+				pref.summary = getString(R.string.deleted_sources_count, count)
+			}
+		}
 		findPreference<TwoStatePreference>(AppSettings.KEY_HANDLE_LINKS)?.let { pref ->
 			viewModel.isLinksEnabled.observe(viewLifecycleOwner) {
 				pref.isChecked = it
@@ -75,12 +89,49 @@ class SourcesSettingsFragment : BasePreferenceFragment(R.string.remote_sources),
 			true
 		}
 
+		AppSettings.KEY_MIHON_EXTENSIONS -> {
+			router.openMihonExtensions()
+			true
+		}
+
+		AppSettings.KEY_SOURCES_DELETED -> {
+			showRestoreDeletedSourcesDialog()
+			true
+		}
+
 		AppSettings.KEY_HANDLE_LINKS -> {
 			viewModel.setLinksEnabled((preference as TwoStatePreference).isChecked)
 			true
 		}
 
 		else -> super.onPreferenceTreeClick(preference)
+	}
+
+	private fun showRestoreDeletedSourcesDialog() {
+		val ctx = context ?: return
+		val deleted = viewModel.getDeletedBuiltInSources()
+		if (deleted.isEmpty()) {
+			Toast.makeText(ctx, R.string.no_deleted_sources, Toast.LENGTH_SHORT).show()
+			return
+		}
+		val labels = deleted.map { it.getTitle(ctx) }.toTypedArray()
+		val checked = BooleanArray(deleted.size) { false }
+		MaterialAlertDialogBuilder(ctx)
+			.setTitle(R.string.restore_deleted_sources)
+			.setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+				checked[which] = isChecked
+			}
+			.setPositiveButton(R.string.restore) { _, _ ->
+				val selected = deleted.filterIndexed { idx, _ -> checked[idx] }.map { it.name }
+				if (selected.isNotEmpty()) {
+					viewModel.restoreDeletedSources(selected)
+				}
+			}
+			.setNeutralButton(R.string.restore_all) { _, _ ->
+				viewModel.restoreAllDeletedSources()
+			}
+			.setNegativeButton(android.R.string.cancel, null)
+			.show()
 	}
 
 	override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {

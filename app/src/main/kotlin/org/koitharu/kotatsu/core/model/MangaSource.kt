@@ -15,6 +15,8 @@ import org.koitharu.kotatsu.core.util.ext.getDisplayName
 import org.koitharu.kotatsu.core.util.ext.toLocale
 import org.koitharu.kotatsu.core.util.ext.toLocaleOrNull
 import org.koitharu.kotatsu.core.parser.bundle.ActiveParsers
+import org.koitharu.kotatsu.mihon.MihonExtensionRegistry
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.ContentType
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.model.MangaSource
@@ -43,6 +45,9 @@ fun MangaSource(name: String?): MangaSource {
 		val parts = name.substringAfter(':').splitTwoParts('/') ?: return UnknownMangaSource
 		return ExternalMangaSource(packageName = parts.first, authority = parts.second)
 	}
+	if (name.startsWith(MihonMangaSource.PREFIX)) {
+		return MihonExtensionRegistry.resolveOrStub(name) ?: UnknownMangaSource
+	}
 	ActiveParsers.sources.forEach {
 		if (it.name == name) return it
 	}
@@ -54,6 +59,7 @@ fun Collection<String>.toMangaSources() = map(::MangaSource)
 fun MangaSource.isNsfw(): Boolean = when (this) {
 	is MangaSourceInfo -> mangaSource.isNsfw()
 	is ParserMangaSource -> contentType == ContentType.HENTAI
+	is MihonMangaSource -> isNsfwSource
 	else -> false
 }
 
@@ -80,13 +86,26 @@ tailrec fun MangaSource.unwrap(): MangaSource = if (this is MangaSourceInfo) {
 	this
 }
 
-fun MangaSource.getLocale(): Locale? = (unwrap() as? ParserMangaSource)?.locale?.toLocaleOrNull()
+fun MangaSource.getLocale(): Locale? = when (val source = unwrap()) {
+	is ParserMangaSource -> source.locale.toLocaleOrNull()
+	is MihonMangaSource -> source.lang.takeIf { it.isNotEmpty() && it != "all" }?.toLocaleOrNull()
+	else -> null
+}
 
 fun MangaSource.getSummary(context: Context): String? = when (val source = unwrap()) {
 	is ParserMangaSource -> {
 		val type = context.getString(source.contentType.titleResId)
 		val locale = source.locale.toLocale().getDisplayName(context)
 		context.getString(R.string.source_summary_pattern, type, locale)
+	}
+
+	is MihonMangaSource -> {
+		val locale = source.lang.takeIf { it.isNotEmpty() }?.toLocale()?.getDisplayName(context)
+		if (locale != null) {
+			"${context.getString(R.string.mihon_extension)} • $locale"
+		} else {
+			context.getString(R.string.mihon_extension)
+		}
 	}
 
 	is ExternalMangaSource -> context.getString(R.string.external_source)
@@ -96,6 +115,7 @@ fun MangaSource.getSummary(context: Context): String? = when (val source = unwra
 
 fun MangaSource.getTitle(context: Context): String = when (val source = unwrap()) {
 	is ParserMangaSource -> source.title
+	is MihonMangaSource -> source.title
 	LocalMangaSource -> context.getString(R.string.local_storage)
 	TestMangaSource -> context.getString(R.string.test_parser)
 	is ExternalMangaSource -> source.resolveName(context)

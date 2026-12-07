@@ -110,6 +110,42 @@ class SourcesCatalogActivity : BaseActivity<ActivitySourcesCatalogBinding>(),
 		return false
 	}
 
+	override fun onItemContextClick(item: SourceCatalogItem.Source, view: View): Boolean {
+		val menu = PopupMenu(this, view)
+		menu.menu.add(
+			Menu.NONE,
+			1,
+			0,
+			if (viewModel.isPresetMode) {
+				if (item.isInPreset) R.string.remove else R.string.add
+			} else {
+				R.string.add
+			},
+		)
+		menu.menu.add(Menu.NONE, 2, 1, R.string.delete)
+		menu.setOnMenuItemClickListener { menuItem ->
+			when (menuItem.itemId) {
+				1 -> {
+					if (viewModel.isPresetMode) {
+						viewModel.togglePresetSource(item.source)
+					} else {
+						viewModel.addSource(item.source)
+					}
+					true
+				}
+
+				2 -> {
+					viewModel.deleteSource(item.source)
+					true
+				}
+
+				else -> false
+			}
+		}
+		menu.show()
+		return true
+	}
+
 	override fun onMenuItemActionExpand(item: MenuItem): Boolean {
 		val sq = (item.actionView as? SearchView)?.query?.trim()?.toString().orEmpty()
 		viewModel.performSearch(sq)

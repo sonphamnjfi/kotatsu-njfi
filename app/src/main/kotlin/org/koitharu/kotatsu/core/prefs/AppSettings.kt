@@ -404,6 +404,10 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		get() = getLongCompat(KEY_ACTIVE_SOURCE_PRESET, 0L)
 		set(value) = prefs.edit { putLong(KEY_ACTIVE_SOURCE_PRESET, value) }
 
+	var deletedSources: Set<String>
+		get() = prefs.getStringSet(KEY_SOURCES_DELETED, null).orEmpty()
+		set(value) = prefs.edit { putStringSet(KEY_SOURCES_DELETED, value.toSet()) }
+
 	val isPagesNumbersEnabled: Boolean
 		get() = prefs.getBoolean(KEY_PAGES_NUMBERS, false)
 
@@ -994,6 +998,8 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		const val KEY_DISCORD_RPC_SKIP_NSFW = "discord_rpc_skip_nsfw"
 		const val KEY_DISCORD_TOKEN = "discord_token"
 		const val KEY_ACTIVE_SOURCE_PRESET = "active_source_preset"
+		const val KEY_SOURCES_DELETED = "sources_deleted"
+		const val KEY_MIHON_EXTENSIONS = "mihon_extensions"
 
 		// keys for non-persistent preferences
 		const val KEY_APP_VERSION = "app_version"

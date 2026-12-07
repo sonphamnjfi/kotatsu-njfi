@@ -10,6 +10,7 @@ import org.koitharu.kotatsu.core.model.titleResId
 import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.core.parser.external.ExternalMangaSource
 import org.koitharu.kotatsu.core.parser.favicon.faviconUri
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.ContentType as MangaContentType
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.model.MangaSource
@@ -143,6 +144,7 @@ sealed interface ListFilterOption {
 		override val titleText: CharSequence?
 			get() = when (val source = mangaSource.unwrap()) {
 				is ParserMangaSource -> source.title
+				is MihonMangaSource -> source.title
 				else -> null
 			}
 

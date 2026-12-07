@@ -39,6 +39,8 @@ import org.koitharu.kotatsu.list.ui.model.ListHeader
 import org.koitharu.kotatsu.list.ui.model.ListModel
 import org.koitharu.kotatsu.list.ui.model.LoadingState
 import org.koitharu.kotatsu.list.ui.model.MangaCompactListModel
+import org.koitharu.kotatsu.mihon.MihonExtensionManager
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.sourcescore.domain.SourceRanker
@@ -56,6 +58,7 @@ class ExploreViewModel @Inject constructor(
 	private val shortcutManager: AppShortcutManager,
 	private val sourceRanker: SourceRanker,
 	private val dismissals: DiscoverDismissals,
+	private val mihonExtensionManager: MihonExtensionManager,
 ) : BaseViewModel() {
 
 	val isGrid = settings.observeAsStateFlow(
@@ -145,6 +148,24 @@ class ExploreViewModel @Inject constructor(
 		}
 	}
 
+	fun deleteBuiltInSources(sources: Collection<MangaSource>) {
+		launchJob(Dispatchers.Default) {
+			val rollback = sourcesRepository.deleteBuiltInSources(sources)
+			val message = if (sources.size == 1) R.string.source_deleted else R.string.sources_deleted
+			onActionDone.call(ReversibleAction(message, rollback))
+		}
+	}
+
+	fun uninstallMihonExtensions(sources: Collection<MihonMangaSource>) {
+		launchJob(Dispatchers.Default) {
+			val pkgs = sources.mapTo(LinkedHashSet()) { it.pkgName }.filter { it.isNotEmpty() }
+			for (pkg in pkgs) {
+				val ext = mihonExtensionManager.findExtensionByPkgName(pkg) ?: continue
+				mihonExtensionManager.uninstallExtension(ext)
+			}
+		}
+	}
+
 	fun requestPinShortcut(source: MangaSource) {
 		launchLoadingJob(Dispatchers.Default) {
 			shortcutManager.requestPinShortcut(source)
@@ -181,7 +202,8 @@ class ExploreViewModel @Inject constructor(
 				combine(
 					sourcesRepository.observeSourcesSortOrder(),
 					sourcesRepository.observeScoreUpdates(),
-				) { order, _ ->
+					sourcesRepository.observeDeletedSources(),
+				) { order, _, _ ->
 					sourcesRepository.sortForDisplay(getPresetSources(preset), order)
 				}
 			} else {

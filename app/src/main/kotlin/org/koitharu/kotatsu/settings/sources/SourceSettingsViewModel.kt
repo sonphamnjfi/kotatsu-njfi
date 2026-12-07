@@ -6,7 +6,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.core.net.toUri
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.core.model.MangaSource
 import org.koitharu.kotatsu.core.nav.AppRouter
@@ -20,6 +22,7 @@ import org.koitharu.kotatsu.core.ui.util.ReversibleAction
 import org.koitharu.kotatsu.core.util.ext.MutableEventFlow
 import org.koitharu.kotatsu.core.util.ext.call
 import org.koitharu.kotatsu.explore.data.MangaSourcesRepository
+import org.koitharu.kotatsu.mihon.MihonMangaRepository
 import org.koitharu.kotatsu.parsers.MangaParserAuthProvider
 import org.koitharu.kotatsu.parsers.exception.AuthRequiredException
 import javax.inject.Inject
@@ -48,6 +51,10 @@ class SourceSettingsViewModel @Inject constructor(
 				browserUrl.value = "https://${repository.domain}"
 				repository.getConfig().subscribe(this)
 				loadUsername(repository.getAuthProvider())
+			}
+
+			is MihonMangaRepository -> {
+				browserUrl.value = repository.getHomeUrl()
 			}
 		}
 	}
@@ -81,15 +88,26 @@ class SourceSettingsViewModel @Inject constructor(
 	}
 
 	fun clearCookies() {
-		if (repository !is ParserMangaRepository) return
-		launchLoadingJob(Dispatchers.Default) {
-			val url = HttpUrl.Builder()
-				.scheme("https")
-				.host(repository.domain)
-				.build()
-			cookieJar.removeCookies(url, null)
-			onActionDone.call(ReversibleAction(R.string.cookies_cleared, null))
-			loadUsername(repository.getAuthProvider())
+		when (repository) {
+			is ParserMangaRepository -> {
+				launchLoadingJob(Dispatchers.Default) {
+					val url = HttpUrl.Builder()
+						.scheme("https")
+						.host(repository.domain)
+						.build()
+					cookieJar.removeCookies(url, null)
+					onActionDone.call(ReversibleAction(R.string.cookies_cleared, null))
+					loadUsername(repository.getAuthProvider())
+				}
+			}
+
+			is MihonMangaRepository -> {
+				val home = repository.getHomeUrl()?.toHttpUrlOrNull() ?: return
+				launchLoadingJob(Dispatchers.Default) {
+					cookieJar.removeCookies(home, null)
+					onActionDone.call(ReversibleAction(R.string.cookies_cleared, null))
+				}
+			}
 		}
 	}
 

@@ -11,10 +11,13 @@ import com.hannesdorfmann.adapterdelegates4.dsl.adapterDelegateViewBinding
 import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.core.model.getSummary
 import org.koitharu.kotatsu.core.model.getTitle
+import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.core.ui.list.OnTipCloseListener
 import org.koitharu.kotatsu.core.util.ext.drawableStart
 import org.koitharu.kotatsu.databinding.ItemSourceConfigBinding
 import org.koitharu.kotatsu.databinding.ItemTipBinding
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
+import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.settings.sources.model.SourceConfigItem
 
 fun sourceConfigItemDelegate2(
@@ -85,12 +88,16 @@ private fun showSourceMenu(
 	menu.menu.findItem(R.id.action_pin)?.isVisible = item.isEnabled
 	menu.menu.findItem(R.id.action_pin)?.isChecked = item.isPinned
 	menu.menu.findItem(R.id.action_lift)?.isVisible = item.isDraggable
+	val unwrapped = item.source.unwrap()
+	menu.menu.findItem(R.id.action_delete)?.isVisible =
+		unwrapped is ParserMangaSource || unwrapped is MihonMangaSource
 	menu.setOnMenuItemClickListener {
 		when (it.itemId) {
 			R.id.action_settings -> listener.onItemSettingsClick(item)
 			R.id.action_lift -> listener.onItemLiftClick(item)
 			R.id.action_shortcut -> listener.onItemShortcutClick(item)
 			R.id.action_pin -> listener.onItemPinClick(item)
+			R.id.action_delete -> listener.onItemDeleteClick(item)
 		}
 		true
 	}

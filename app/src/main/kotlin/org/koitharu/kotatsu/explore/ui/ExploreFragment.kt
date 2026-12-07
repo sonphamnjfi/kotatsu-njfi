@@ -22,10 +22,13 @@ import dagger.hilt.android.AndroidEntryPoint
 import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.core.exceptions.resolve.SnackbarErrorObserver
 import org.koitharu.kotatsu.core.model.LocalMangaSource
+import org.koitharu.kotatsu.core.model.getTitle
+import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.core.nav.router
 import org.koitharu.kotatsu.core.parser.external.ExternalMangaSource
 import org.koitharu.kotatsu.core.ui.BaseFragment
 import org.koitharu.kotatsu.core.ui.dialog.BigButtonsAlertDialog
+import org.koitharu.kotatsu.core.ui.dialog.buildAlertDialog
 import org.koitharu.kotatsu.core.ui.list.ListSelectionController
 import org.koitharu.kotatsu.core.ui.list.OnListItemClickListener
 import org.koitharu.kotatsu.core.ui.util.RecyclerViewOwner
@@ -44,6 +47,7 @@ import org.koitharu.kotatsu.explore.ui.adapter.ExploreListEventListener
 import org.koitharu.kotatsu.explore.ui.model.MangaSourceItem
 import org.koitharu.kotatsu.list.ui.adapter.TypedListSpacingDecoration
 import org.koitharu.kotatsu.list.ui.model.ListHeader
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 
@@ -199,9 +203,13 @@ class ExploreFragment :
 		menu.findItem(R.id.action_shortcut).isVisible = isSingleSelection
 		menu.findItem(R.id.action_pin).isVisible = selectedSources.all { !it.isPinned }
 		menu.findItem(R.id.action_unpin).isVisible = selectedSources.all { it.isPinned }
-		menu.findItem(R.id.action_disable)?.isVisible = !viewModel.isAllSourcesEnabled.value &&
-			selectedSources.all { it.mangaSource is ParserMangaSource }
-		menu.findItem(R.id.action_delete)?.isVisible = selectedSources.all { it.mangaSource is ExternalMangaSource }
+		menu.findItem(R.id.action_disable)?.isVisible = (!viewModel.isAllSourcesEnabled.value &&
+			selectedSources.all { it.mangaSource.unwrap() is ParserMangaSource }) ||
+			selectedSources.all { it.mangaSource.unwrap() is MihonMangaSource }
+		menu.findItem(R.id.action_delete)?.isVisible = selectedSources.all {
+			val raw = it.mangaSource.unwrap()
+			raw is ParserMangaSource || raw is ExternalMangaSource || raw is MihonMangaSource
+		}
 		return super.onPrepareActionMode(controller, mode, menu)
 	}
 
@@ -223,8 +231,21 @@ class ExploreFragment :
 			}
 
 			R.id.action_delete -> {
-				selectedSources.forEach {
-					(it.mangaSource as? ExternalMangaSource)?.let { uninstallExternalSource(it) }
+				val parserSources = selectedSources.mapNotNull { it.mangaSource.unwrap() as? ParserMangaSource }
+				if (parserSources.isNotEmpty()) {
+					viewModel.deleteBuiltInSources(parserSources)
+				}
+				val externalSources = selectedSources.mapNotNull { it.mangaSource.unwrap() as? ExternalMangaSource }
+				externalSources.forEach { uninstallPackage(it.packageName) }
+
+				val mihonSources = selectedSources.mapNotNull { it.mangaSource.unwrap() as? MihonMangaSource }
+				val sharedMihon = mihonSources.filterNot { it.isPrivate }
+				sharedMihon.map { it.pkgName }.distinct().filter { it.isNotEmpty() }.forEach {
+					uninstallPackage(it)
+				}
+				val privateMihon = mihonSources.filter { it.isPrivate }
+				if (privateMihon.isNotEmpty()) {
+					confirmUninstallMihon(privateMihon)
 				}
 				mode?.finish()
 			}
@@ -277,8 +298,22 @@ class ExploreFragment :
 			.show()
 	}
 
-	private fun uninstallExternalSource(source: ExternalMangaSource) {
-		val uri = Uri.fromParts("package", source.packageName, null)
+	private fun confirmUninstallMihon(sources: List<MihonMangaSource>) {
+		val ctx = context ?: return
+		val names = sources.joinToString(", ") { it.getTitle(ctx) }
+		buildAlertDialog(ctx) {
+			setIcon(R.drawable.ic_delete)
+			setTitle(R.string.mihon_uninstall_extension_title)
+			setMessage(getString(R.string.mihon_uninstall_extension_confirm, names))
+			setPositiveButton(R.string.delete) { _, _ ->
+				viewModel.uninstallMihonExtensions(sources)
+			}
+			setNegativeButton(android.R.string.cancel, null)
+		}.show()
+	}
+
+	private fun uninstallPackage(packageName: String) {
+		val uri = Uri.fromParts("package", packageName, null)
 		val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			Intent.ACTION_DELETE
 		} else {

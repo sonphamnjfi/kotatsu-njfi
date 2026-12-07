@@ -13,7 +13,11 @@ import org.koitharu.kotatsu.core.ui.util.ReversibleAction
 import org.koitharu.kotatsu.core.util.ext.MutableEventFlow
 import org.koitharu.kotatsu.core.util.ext.call
 import org.koitharu.kotatsu.explore.data.MangaSourcesRepository
+import org.koitharu.kotatsu.mihon.MihonExtensionManager
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
+import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.parsers.model.MangaSource
+import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.util.move
 import org.koitharu.kotatsu.settings.sources.model.SourceConfigItem
 import javax.inject.Inject
@@ -24,6 +28,7 @@ class SourcesManageViewModel @Inject constructor(
 	private val settings: AppSettings,
 	private val repository: MangaSourcesRepository,
 	private val listProducer: SourcesListProducer,
+	private val mihonExtensionManager: MihonExtensionManager,
 ) : BaseViewModel() {
 
 	val content = listProducer.list
@@ -77,6 +82,24 @@ class SourcesManageViewModel @Inject constructor(
 			val rollback = repository.setIsPinned(setOf(source), isPinned)
 			val message = if (isPinned) R.string.source_pinned else R.string.source_unpinned
 			onActionDone.call(ReversibleAction(message, rollback))
+		}
+	}
+
+	fun deleteSource(source: MangaSource) {
+		launchJob(Dispatchers.Default) {
+			when (val unwrapped = source.unwrap()) {
+				is ParserMangaSource -> {
+					val rollback = repository.deleteBuiltInSources(setOf(unwrapped))
+					onActionDone.call(ReversibleAction(R.string.source_deleted, rollback))
+				}
+
+				is MihonMangaSource -> {
+					val ext = mihonExtensionManager.findExtensionForSource(unwrapped)
+					if (ext != null && ext.isPrivate) {
+						mihonExtensionManager.uninstallExtension(ext)
+					}
+				}
+			}
 		}
 	}
 

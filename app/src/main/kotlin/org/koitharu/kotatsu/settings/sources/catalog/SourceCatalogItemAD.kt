@@ -32,6 +32,9 @@ fun sourceCatalogItemSourceAD(
 	binding.root.setOnClickListener { v ->
 		listener.onItemClick(item, v)
 	}
+	binding.root.setOnLongClickListener { v ->
+		listener.onItemContextClick(item, v)
+	}
 	val basePadding = context.getThemeDimensionPixelOffset(
 		appcompatR.attr.listPreferredItemPaddingEnd,
 		binding.root.paddingStart,

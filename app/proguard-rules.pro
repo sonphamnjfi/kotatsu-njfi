@@ -31,3 +31,9 @@
 -keep class org.acra.sender.JobSenderService
 # Loaded by ACRA through ServiceLoader (META-INF/services), so nothing references it directly.
 -keep class org.koitharu.kotatsu.core.util.SentryReportSenderFactory { *; }
+
+# Keep Mihon / Tachiyomi extension runtime APIs for dynamically loaded extensions.
+-keep class eu.kanade.tachiyomi.** { *; }
+-keep class tachiyomi.** { *; }
+-keep class uy.kohesive.injekt.** { *; }
+-keep class rx.** { *; }

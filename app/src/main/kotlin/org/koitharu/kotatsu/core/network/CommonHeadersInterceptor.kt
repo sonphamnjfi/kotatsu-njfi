@@ -9,10 +9,13 @@ import okhttp3.Response
 import okio.IOException
 import org.koitharu.kotatsu.BuildConfig
 import org.koitharu.kotatsu.core.model.MangaSource
+import org.koitharu.kotatsu.core.model.unwrap
 import org.koitharu.kotatsu.core.parser.MangaLoaderContextImpl
 import org.koitharu.kotatsu.core.parser.MangaRepository
 import org.koitharu.kotatsu.core.parser.ParserMangaRepository
 import org.koitharu.kotatsu.core.util.ext.printStackTraceDebug
+import org.koitharu.kotatsu.mihon.MihonMangaRepository
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.parsers.util.mergeWith
@@ -31,8 +34,15 @@ class CommonHeadersInterceptor @Inject constructor(
 		val request = chain.request()
 		val source = request.tag(MangaSource::class.java)
 			?: request.headers[CommonHeaders.MANGA_SOURCE]?.let { MangaSource(it) }
-		val repository = if (source is ParserMangaSource) {
-			mangaRepositoryFactoryLazy.get().create(source) as? ParserMangaRepository
+		val unwrappedSource = source?.unwrap()
+		if (unwrappedSource is MihonMangaSource) {
+			val mihonRepo = mangaRepositoryFactoryLazy.get().create(unwrappedSource) as? MihonMangaRepository
+			if (mihonRepo != null) {
+				return mihonRepo.executeImageRequest(request)
+			}
+		}
+		val repository = if (unwrappedSource is ParserMangaSource) {
+			mangaRepositoryFactoryLazy.get().create(unwrappedSource) as? ParserMangaRepository
 		} else {
 			if (BuildConfig.DEBUG && source == null) {
 				IllegalArgumentException("Request without source tag: ${request.url}")

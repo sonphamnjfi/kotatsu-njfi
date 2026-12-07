@@ -29,6 +29,18 @@
 		android:persistent="false"
 		android:title="@string/sources_catalog" />
 
+	<Preference
+		android:icon="@drawable/ic_extension"
+		android:key="mihon_extensions"
+		android:persistent="false"
+		android:title="@string/mihon_extensions_title" />
+
+	<Preference
+		android:icon="@drawable/ic_delete"
+		android:key="sources_deleted"
+		android:persistent="false"
+		android:title="@string/restore_deleted_sources" />
+
 	<SwitchPreferenceCompat
 		android:defaultValue="false"
 		android:icon="@drawable/ic_check"

@@ -133,6 +133,10 @@ class SourcesManageFragment :
 		viewModel.setPinned(item.source, !item.isPinned)
 	}
 
+	override fun onItemDeleteClick(item: SourceConfigItem.SourceItem) {
+		viewModel.deleteSource(item.source)
+	}
+
 	override fun onItemEnabledChanged(item: SourceConfigItem.SourceItem, isEnabled: Boolean) {
 		viewModel.setEnabled(item.source, isEnabled)
 	}

@@ -23,6 +23,8 @@ import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.util.ext.lifecycleScope
 import org.koitharu.kotatsu.explore.data.MangaSourcesRepository
 import org.koitharu.kotatsu.explore.data.SourcesSortOrder
+import org.koitharu.kotatsu.mihon.MihonExtensionRegistry
+import org.koitharu.kotatsu.mihon.model.MihonMangaSource
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.util.mapToSet
 import org.koitharu.kotatsu.settings.sources.model.SourceConfigItem
@@ -46,8 +48,15 @@ class SourcesListProducer @Inject constructor(
 
 	init {
 		settings.observeChanges()
-			.filter { it == AppSettings.KEY_TIPS_CLOSED || it == AppSettings.KEY_DISABLE_NSFW }
+			.filter {
+				it == AppSettings.KEY_TIPS_CLOSED ||
+					it == AppSettings.KEY_DISABLE_NSFW ||
+					it == AppSettings.KEY_SOURCES_DELETED
+			}
 			.flowOn(Dispatchers.Default)
+			.onEach { onInvalidated(emptySet()) }
+			.launchIn(scope)
+		MihonExtensionRegistry.allSources
 			.onEach { onInvalidated(emptySet()) }
 			.launchIn(scope)
 	}
@@ -66,7 +75,10 @@ class SourcesListProducer @Inject constructor(
 	}
 
 	private suspend fun buildList(): List<SourceConfigItem> {
-		val enabledSources = repository.getEnabledSources().filter { it.unwrap() is ParserMangaSource }
+		val enabledSources = repository.getEnabledSources().filter {
+			val raw = it.unwrap()
+			raw is ParserMangaSource || raw is MihonMangaSource
+		}
 		val pinned = repository.getPinnedSources().mapToSet { it.name }
 		val isNsfwDisabled = settings.isNsfwContentDisabled
 		val isReorderAvailable = settings.sourcesSortOrder == SourcesSortOrder.MANUAL
@@ -84,7 +96,7 @@ class SourcesListProducer @Inject constructor(
 					isDraggable = false,
 					isAvailable = !isNsfwDisabled || !it.isNsfw(),
 					isPinned = it.name in pinned,
-					isDisableAvailable = isDisableAvailable,
+					isDisableAvailable = isDisableAvailable || it.unwrap() is MihonMangaSource,
 				)
 			}.ifEmpty {
 				listOf(SourceConfigItem.EmptySearchResult)
@@ -100,13 +112,14 @@ class SourcesListProducer @Inject constructor(
 				)
 			}
 			enabledSources.mapTo(result) {
+				val isParser = it.unwrap() is ParserMangaSource
 				SourceConfigItem.SourceItem(
 					source = it,
 					isEnabled = true,
-					isDraggable = isReorderAvailable,
+					isDraggable = isReorderAvailable && isParser,
 					isAvailable = false,
 					isPinned = it.name in pinned,
-					isDisableAvailable = isDisableAvailable,
+					isDisableAvailable = isDisableAvailable || it.unwrap() is MihonMangaSource,
 				)
 			}
 		}

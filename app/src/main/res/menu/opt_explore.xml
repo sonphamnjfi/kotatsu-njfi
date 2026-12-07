@@ -3,6 +3,10 @@
 	xmlns:android="http://schemas.android.com/apk/res/android">
 
 	<item
+		android:id="@+id/action_extensions"
+		android:title="@string/mihon_extensions_title" />
+
+	<item
 		android:id="@+id/action_presets"
 		android:title="@string/source_presets" />
 
