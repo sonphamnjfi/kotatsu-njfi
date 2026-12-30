@@ -27,7 +27,8 @@ class LxMangaV262Test {
 			combined[32 + i] = (plain[i].toInt() xor key[i % key.size].toInt()).toByte()
 		}
 		val hex = combined.joinToString("") { "%02x".format(it) }
-		return "<script>var _a = [\"$hex\"];</script>"
+		val chunks = hex.chunked(64).joinToString(",") { "\"$it\"" }
+		return "<script>var _a = [$chunks];</script>"
 	}
 
 	private fun encodeV262(plain: String, params: LxManga.ViewerParams): ByteArray {
@@ -95,6 +96,27 @@ class LxMangaV262Test {
 		assertNotNull(params)
 		assertTrue(params!!.isV262)
 		assertEquals("abcdef", params.mfKey)
+	}
+
+	@Test
+	fun ignoresDecoyHexArrayOver512Chars() {
+		val prelude = """
+			var __lxV = {};
+			var __lxP = {};
+			__lxV.m = ["de", "coy", "ok"].join("");
+			__lxP.a = 3;
+			__lxP.b = 7;
+			__lxP.c = 31;
+			__lxP.d = 13;
+			(function(){})();
+		""".trimIndent()
+		val decoy = "<script>var _decoy = [\"${"ab".repeat(300)}\"];</script>"
+		val valid = wrapHexXor(prelude, ByteArray(32) { (it * 5 + 1).toByte() })
+
+		val params = LxManga.extractViewerParams(decoy + valid)
+		assertNotNull(params)
+		assertTrue(params!!.isV262)
+		assertEquals("decoyok", params.mfKey)
 	}
 
 	@Test
