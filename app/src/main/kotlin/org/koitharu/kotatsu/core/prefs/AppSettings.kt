@@ -408,6 +408,10 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		get() = prefs.getStringSet(KEY_SOURCES_DELETED, null).orEmpty()
 		set(value) = prefs.edit { putStringSet(KEY_SOURCES_DELETED, value.toSet()) }
 
+	var defaultSourcesAppliedVersion: Int
+		get() = prefs.getInt(KEY_DEFAULT_SOURCES_APPLIED_VERSION, 0)
+		set(value) = prefs.edit { putInt(KEY_DEFAULT_SOURCES_APPLIED_VERSION, value) }
+
 	val isPagesNumbersEnabled: Boolean
 		get() = prefs.getBoolean(KEY_PAGES_NUMBERS, false)
 
@@ -999,6 +1003,7 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		const val KEY_DISCORD_TOKEN = "discord_token"
 		const val KEY_ACTIVE_SOURCE_PRESET = "active_source_preset"
 		const val KEY_SOURCES_DELETED = "sources_deleted"
+		const val KEY_DEFAULT_SOURCES_APPLIED_VERSION = "default_sources_applied_v"
 		const val KEY_MIHON_EXTENSIONS = "mihon_extensions"
 
 		// keys for non-persistent preferences

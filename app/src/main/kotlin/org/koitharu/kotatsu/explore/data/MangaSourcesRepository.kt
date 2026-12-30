@@ -406,14 +406,42 @@ class MangaSourcesRepository @Inject constructor(
 	private suspend fun assimilateNewSources(): Boolean {
 		val generation = ActiveParsers.generation
 		if (assimilatedGeneration.get() == generation) {
+			applyDefaultSourcesPolicyIfNeeded()
 			return false
 		}
 		// Nothing is held while this is done, some callers being inside a transaction of the database: two of them
 		// at once do the same thing twice, the rows going in only where there are none
 		val isChanged = insertNewSources()
+		applyDefaultSourcesPolicyIfNeeded()
 		// Only now: a failure above, or the caller going away, leaves it to be done by whoever asks next
 		assimilatedGeneration.set(generation)
 		return isChanged
+	}
+
+	private suspend fun applyDefaultSourcesPolicyIfNeeded() {
+		if (settings.defaultSourcesAppliedVersion >= DEFAULT_SOURCES_POLICY_VERSION) {
+			return
+		}
+		db.withTransaction {
+			settings.isAllSourcesEnabled = false
+			dao.disableAllSources()
+			val defaultSet = DEFAULT_ENABLED_SOURCES.toSet()
+			val currentDeleted = settings.deletedSources
+			if (currentDeleted.any { it in defaultSet }) {
+				settings.deletedSources = currentDeleted - defaultSet
+			}
+			for ((index, name) in DEFAULT_ENABLED_SOURCES.withIndex()) {
+				dao.setEnabled(name, true)
+				dao.setSortKey(name, index)
+			}
+			val dcnPrefs = context.getSharedPreferences("DAMCONUONG", Context.MODE_PRIVATE)
+			val storedDomain = dcnPrefs.getString("domain", null)?.trim()
+			if (storedDomain in STALE_DAMCONUONG_DOMAINS) {
+				dcnPrefs.edit().remove("domain").apply()
+			}
+			settings.sourcesVersion = BuildConfig.VERSION_CODE
+			settings.defaultSourcesAppliedVersion = DEFAULT_SOURCES_POLICY_VERSION
+		}
 	}
 
 	private suspend fun insertNewSources(): Boolean {
@@ -443,6 +471,7 @@ class MangaSourcesRepository @Inject constructor(
 	}
 
 	suspend fun isSetupRequired(): Boolean {
+		assimilateNewSources()
 		return settings.sourcesVersion == 0 && dao.findAllEnabledNames().isEmpty()
 	}
 
@@ -634,4 +663,29 @@ class MangaSourcesRepository @Inject constructor(
 	}
 
 	private fun String.toMangaSourceOrNull(): ParserMangaSource? = ActiveParsers.findSource(this)
+
+	companion object {
+		const val DEFAULT_SOURCES_POLICY_VERSION = 1
+
+		val DEFAULT_ENABLED_SOURCES: List<String> = listOf(
+			"HITOMILA",
+			"NHENTAI_TO",
+			"SAYHENTAI",
+			"MANGA18FX",
+			"HENTAI_4FREE",
+			"LXMANGA",
+			"DAMCONUONG",
+			"NHATTRUYENVN",
+			"GOCTRUYENTRANHVUI",
+			"OMEGASCANS",
+			"TOONIZY",
+			"MANHWA18COM",
+		)
+
+		private val STALE_DAMCONUONG_DOMAINS = setOf(
+			"damconuong.tech",
+			"damconuong.ceo",
+			"damconuong.co",
+		)
+	}
 }

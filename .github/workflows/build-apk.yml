@@ -9,13 +9,15 @@ on:
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -39,6 +41,7 @@ jobs:
         working-directory: kotatsu-parsers-redo
         run: |
           chmod +x gradlew
+          ./gradlew test --tests "org.koitharu.kotatsu.parsers.site.vi.LxMangaV262Test" --stacktrace
           ./gradlew publishToMavenLocal -PparsersMavenVersion="local-${GITHUB_SHA::10}" -x test --stacktrace
 
       - name: Run unit tests
@@ -46,18 +49,56 @@ jobs:
           PARSERS_BUNDLE_KEY: none
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "org.koitharu.kotatsu.local.data.AuthorFolderResolverTest" --tests "org.koitharu.kotatsu.mihon.*" -DparsersVersionOverride="local-${GITHUB_SHA::10}" --stacktrace
+          ./gradlew testDebugUnitTest --tests "org.koitharu.kotatsu.local.data.AuthorFolderResolverTest" --tests "org.koitharu.kotatsu.mihon.*" --tests "org.koitharu.kotatsu.explore.data.DefaultSourcesConfigTest" -DparsersVersionOverride="local-${GITHUB_SHA::10}" --stacktrace
 
-      - name: Build Debug APK
+      - name: Decode signing keystore
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$SIGNING_KEY" ]; then
+            printf '%s' "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/release.keystore"
+            keytool -list -keystore "${{ runner.temp }}/release.keystore" -storepass "$KEY_STORE_PASSWORD"
+            echo "KOTATSU_SIGNING_STORE_FILE=${{ runner.temp }}/release.keystore" >> "$GITHUB_ENV"
+          elif [ "${{ github.event_name }}" = "push" ] && { [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.ref }}" = "refs/heads/master" ]; }; then
+            echo "::error::SIGNING_KEY secret is missing on main/master push"
+            exit 1
+          else
+            echo "SIGNING_KEY secret not set; building unsigned release APK"
+          fi
+
+      - name: Build Release APK
         env:
           PARSERS_BUNDLE_KEY: none
+          KOTATSU_SIGNING_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KOTATSU_SIGNING_KEY_ALIAS: ${{ secrets.ALIAS }}
+          KOTATSU_SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug -DparsersVersionOverride="local-${GITHUB_SHA::10}" --stacktrace
+          ./gradlew assembleRelease -DparsersVersionOverride="local-${GITHUB_SHA::10}" --stacktrace
+
+      - name: Verify Release APK signature and zero LeakCanary
+        run: |
+          set -euo pipefail
+          found=0
+          for apk in app/build/outputs/apk/release/*.apk; do
+            found=1
+            echo "=== Checking $apk ==="
+            keytool -printcert -jarfile "$apk"
+            if unzip -p "$apk" 'classes*.dex' | strings | grep -qi 'leakcanary\.LeakCanary'; then
+              echo "::error::Found leakcanary.LeakCanary in $apk"
+              exit 1
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::No release APK found"
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kotatsu-Redo-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: Kotatsu-Redo-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

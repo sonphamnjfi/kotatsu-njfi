@@ -38,6 +38,16 @@ def readSecret = { String fileKey, String envKey ->
 }
 
 
+def computeCommitCount = {
+	try {
+		def proc = ['git', 'rev-list', '--count', 'HEAD'].execute(null, rootDir)
+		proc.waitFor()
+		return proc.exitValue() == 0 ? proc.text.trim().toInteger() : 0
+	} catch (Exception ignored) {
+		return 0
+	}
+}
+
 android {
 	compileSdk = 37
 	buildToolsVersion = '35.0.0'
@@ -54,7 +64,7 @@ android {
 		applicationId 'io.github.kotatsuredo.kotatsu'
 		minSdk = 23
 		targetSdk = 37
-		versionCode = 2049
+		versionCode = 2050 + computeCommitCount()
         versionName = '9.8.7'
 		generatedDensities = []
 		ndk {
@@ -104,6 +114,18 @@ android {
 		buildConfigField 'String', 'PARSERS_BUNDLE_URL', "\"${parsersBundleUrl}\""
 		buildConfigField 'String', 'PARSERS_BUNDLE_KEY', "\"${parsersBundleKey}\""
 	}
+	def releaseStorePath = System.getenv('KOTATSU_SIGNING_STORE_FILE') ?: ''
+	def hasReleaseSigning = !releaseStorePath.isEmpty() && file(releaseStorePath).exists()
+	if (hasReleaseSigning) {
+		signingConfigs {
+			release {
+				storeFile file(releaseStorePath)
+				storePassword System.getenv('KOTATSU_SIGNING_STORE_PASSWORD') ?: ''
+				keyAlias System.getenv('KOTATSU_SIGNING_KEY_ALIAS') ?: ''
+				keyPassword System.getenv('KOTATSU_SIGNING_KEY_PASSWORD') ?: ''
+			}
+		}
+	}
 	buildTypes {
 		debug {
 			applicationIdSuffix = '.debug'
@@ -111,6 +133,9 @@ android {
 		release {
 			minifyEnabled true
 			shrinkResources true
+			if (hasReleaseSigning) {
+				signingConfig signingConfigs.release
+			}
 			proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
 		}
 		nightly {
@@ -314,10 +339,6 @@ dependencies {
 	implementation libs.sentry.android
 
 	implementation libs.conscrypt.android
-
-	debugImplementation libs.leakcanary.android
-	nightlyImplementation libs.leakcanary.android
-	debugImplementation libs.workinspector
 
 	testImplementation libs.junit
 	testImplementation libs.json

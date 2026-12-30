@@ -277,7 +277,7 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 		// /get_token can rotate the XSRF cookie, invalidating a stale CSRF (HTTP 419). Retry once cleanly.
 		for (attempt in 0 until 2) {
 			val chapterHtml = webClient.httpGet(fullUrl).parseRaw()
-			val mfKey = extractMfKey(chapterHtml)
+			val viewerParams = extractViewerParams(chapterHtml)
 				?: throw ParseException("Không giải mã được viewer", fullUrl)
 			val component = findViewerComponent(chapterHtml)
 				?: throw ParseException("Không tìm thấy component ảnh", fullUrl)
@@ -285,9 +285,11 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 				?.optJSONObject("data")
 				?.optString("manifestKid")
 				?.takeIf { it.isNotEmpty() }
+				?: viewerParams.mfKid
+				?: htmlManifestKidRegex.find(chapterHtml)?.groupValues?.get(1)
 			val csrfToken = csrfTokenRegex.find(chapterHtml)?.groupValues?.get(1).orEmpty()
 
-			val tokenResult = fetchActionToken(fullUrl, csrfToken, mfKey, mfKid)
+			val tokenResult = fetchActionToken(fullUrl, csrfToken, viewerParams, mfKid)
 			val actionToken = when (tokenResult) {
 				is TokenFetchResult.Success -> tokenResult.token
 				TokenFetchResult.CsrfRetry -> {
@@ -297,7 +299,7 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 				TokenFetchResult.BrowserRequired -> context.requestBrowserAction(this, fullUrl)
 			}
 
-			val manifestResult = fetchImageManifest(fullUrl, component, csrfToken, actionToken, mfKey)
+			val manifestResult = fetchImageManifest(fullUrl, component, csrfToken, actionToken, viewerParams)
 			val imageUrls = when (manifestResult) {
 				is ManifestFetchResult.Success -> manifestResult.urls
 				ManifestFetchResult.CsrfRetry -> {
@@ -344,7 +346,7 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 	private suspend fun fetchActionToken(
 		chapterUrl: String,
 		csrfToken: String,
-		mfKey: String,
+		params: ViewerParams,
 		mfKid: String?,
 	): TokenFetchResult {
 		val tokenUrl = buildString {
@@ -391,8 +393,8 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 		val data = response.parseJson()
 		val actionToken = data.optString("action_token").takeIf { it.isNotEmpty() }
 			?: data.optString("e").takeIf { it.isNotEmpty() }?.let { encrypted ->
-				xorB64Decode(encrypted, mfKey)
-					?.let { decoded -> runCatching { JSONObject(decoded).optString("at") }.getOrNull() }
+				decodeEncryptedPayload(encrypted, params) { it.optString("at").isNotEmpty() }
+					?.optString("at")
 					?.takeIf { it.isNotEmpty() }
 			}
 		if (actionToken != null) {
@@ -407,7 +409,7 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 		component: JSONObject,
 		csrfToken: String,
 		actionToken: String,
-		mfKey: String,
+		params: ViewerParams,
 	): ManifestFetchResult {
 		val randomId = buildString(7) {
 			repeat(7) { append(RANDOM_ID_CHARS[Random.nextInt(RANDOM_ID_CHARS.length)]) }
@@ -481,9 +483,7 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 		val u: JSONArray
 		val f: JSONArray?
 		if (encodedData != null) {
-			val decodedManifest = xorB64Decode(encodedData, mfKey)
-				?: return ManifestFetchResult.Success(emptyList())
-			val manifestJson = runCatching { JSONObject(decodedManifest) }.getOrNull()
+			val manifestJson = decodeEncryptedPayload(encodedData, params) { it.optJSONArray("u") != null }
 				?: return ManifestFetchResult.Success(emptyList())
 			u = manifestJson.optJSONArray("u") ?: return ManifestFetchResult.Success(emptyList())
 			f = manifestJson.optJSONArray("f") ?: dispatchData.optJSONArray("flags")
@@ -519,82 +519,19 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 			obj.optJSONObject("fingerprint")?.optString("name") == "chapter-viewer-images"
 		}
 
-	private fun extractMfKey(html: String): String? {
-		var candidates = listOf(html)
-		repeat(4) {
-			val next = ArrayList<String>()
-			for (text in candidates) {
-				mfKeyRegex.find(text)?.let { return it.groupValues[1].replace("\\/", "/") }
-				next.addAll(decodeHexPayloads(text))
-			}
-			if (next.isEmpty()) return null
-			candidates = next
-		}
-		return null
+	private fun decodeEncryptedPayload(
+		payload: String,
+		params: ViewerParams,
+		validator: (JSONObject) -> Boolean,
+	): JSONObject? {
+		val raw = runCatching { context.decodeBase64(payload.filterNot { it.isWhitespace() }) }.getOrNull()
+			?: return null
+		val first = if (params.isV262) decodeV262Bytes(raw, params) else decodePlainV26Bytes(raw, params.mfKey)
+		val firstJson = first?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf(validator)
+		if (firstJson != null) return firstJson
+		val fallback = if (params.isV262) decodePlainV26Bytes(raw, params.mfKey) else decodeV262Bytes(raw, params)
+		return fallback?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf(validator)
 	}
-
-	private fun decodeHexPayloads(text: String): List<String> {
-		val layers = ArrayList<String>()
-		var offset = 0
-		while (true) {
-			val start = arrayStartRegex.find(text, offset)?.let { it.range.last + 1 } ?: break
-			val end = text.indexOf(']', start)
-			if (end < 0) break
-			offset = end + 1
-			val hex = extractHex(text, start, end) ?: continue
-			decodeHexPayload(hex)?.let(layers::add)
-		}
-		return layers
-	}
-
-	private fun extractHex(text: String, start: Int, end: Int): String? {
-		val firstQuote = text.indexOf('"', start)
-		if (firstQuote < 0 || firstQuote >= end) return null
-		val secondQuote = text.indexOf('"', firstQuote + 1)
-		if (secondQuote < 0 || secondQuote >= end) return null
-		if (secondQuote - firstQuote - 1 > 512) return null
-
-		val hex = StringBuilder(end - start)
-		for (i in start until end) {
-			when (text[i]) {
-				in '0'..'9', in 'a'..'f', in 'A'..'F' -> hex.append(text[i])
-				'"', ',', ' ', '\t', '\n', '\r' -> Unit
-				else -> return null
-			}
-		}
-		return hex.toString().takeIf { it.length >= 66 }
-	}
-
-	private fun decodeHexPayload(hex: String): String? {
-		if (hex.length < 66 || hex.length % 2 != 0) return null
-		val bytes = decodeHex(hex) ?: return null
-		val out = ByteArray(bytes.size - 32)
-		for (i in out.indices) {
-			out[i] = (bytes[i + 32].toInt() xor bytes[i % 32].toInt()).toByte()
-		}
-		return String(out, Charsets.UTF_8).takeIf { it.isNotBlank() }
-	}
-
-	private fun decodeHex(hex: String): ByteArray? {
-		if (hex.length % 2 != 0) return null
-		val out = ByteArray(hex.length / 2)
-		for (i in out.indices) {
-			val hi = Character.digit(hex[i * 2], 16)
-			val lo = Character.digit(hex[i * 2 + 1], 16)
-			if (hi < 0 || lo < 0) return null
-			out[i] = ((hi shl 4) or lo).toByte()
-		}
-		return out
-	}
-
-	private fun xorB64Decode(payload: String, key: String): String? = runCatching {
-		if (key.isEmpty()) return null
-		val bytes = context.decodeBase64(payload.filterNot { it.isWhitespace() })
-		val chars = CharArray(bytes.size) { i ->
-			((bytes[i].toInt() and 0xff) xor key[i % key.length].code).toChar()
-		}
-		String(chars)
-	}.getOrNull()
 
 	private fun parseBackgroundUrl(styleValue: String?): String? {
 		if (styleValue.isNullOrBlank()) return null
@@ -648,9 +585,24 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 		}
 	}
 
+	internal data class ViewerParams(
+		val mfKey: String,
+		val a: Int = DEFAULT_A,
+		val b: Int = DEFAULT_B,
+		val c: Int = DEFAULT_C,
+		val d: Int = DEFAULT_D,
+		val isV262: Boolean = false,
+		val mfKid: String? = null,
+	)
+
 	companion object {
 		private const val TOKEN_FRAGMENT_PREFIX = "lxtoken="
 		private const val RANDOM_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+		private const val DEFAULT_A = 3
+		private const val DEFAULT_B = 7
+		private const val DEFAULT_C = 31
+		private const val DEFAULT_D = 13
+		private const val MAX_PRELUDE_LENGTH = 8_192
 		private val DATE_PATTERNS = arrayOf(
 			"yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
 			"yyyy-MM-dd'T'HH:mm:ssXXX",
@@ -659,8 +611,186 @@ internal class LxManga(context: MangaLoaderContext) : PagedMangaParser(context, 
 		private val csrfTokenRegex = Regex("""var\s+csrf_token\s*=\s*'([^']+)'""")
 		private val wireInitialDataRegex = Regex("""wire:initial-data="((?:[^"\\]|\\.)*)"""")
 		private val mfKeyRegex = Regex("""__lxMfkey\s*=\s*"([^"]+)"""")
+		private val mfKidRegex = Regex("""__lxMfkid\s*=\s*['"]([A-Za-z0-9_-]+)['"]""")
+		private val htmlManifestKidRegex = Regex("""(?:&quot;|")manifestKid(?:&quot;|")\s*:\s*(?:&quot;|")([A-Za-z0-9_-]+)(?:&quot;|")""")
+		private val fromCharCodeRegex = Regex("""(?:var|let|const)\s+(_\w+)\s*=\s*String\.fromCharCode\(([0-9,\s]+)\)\s*;""")
+		private val simpleStringVarRegex = Regex("""(?:var|let|const)\s+(_\w+)\s*=\s*(['"])([^'"]*)\2\s*;""")
+		private val assignmentRegex = Regex("""(__lx[VP]\.[a-z])\s*=\s*([^;]+);""")
+		private val parseIntRegex = Regex("""^parseInt\((.+),\s*10\)$""")
+		private val joinArrayRegex = Regex("""^\[(.+)]\.join\(['"]{2}\)$""")
+		private val reverseJoinRegex = Regex("""^(_\w+)\.split\(['"]{2}\)\.reverse\(\)\.join\(['"]{2}\)$""")
 		private val arrayStartRegex = Regex("""var\s+_\w+\s*=\s*\[""")
 		private val backgroundUrlRegex = Regex("""background-image:\s*url\(['"]?([^'")]+)['"]?\)""", RegexOption.IGNORE_CASE)
 		private val genreSlugRegex = Regex("""toggleGenre\('([^']+)'\)""")
+
+		internal fun extractViewerParams(html: String): ViewerParams? {
+			var candidates = listOf(html)
+			repeat(4) {
+				val next = ArrayList<String>()
+				for (text in candidates) {
+					mfKeyRegex.find(text)?.let {
+						val key = it.groupValues[1].replace("\\/", "/")
+						return ViewerParams(mfKey = key, isV262 = false)
+					}
+					parseV262PreludeParams(text)?.let { return it }
+					next.addAll(decodeHexPayloads(text))
+				}
+				if (next.isEmpty()) return null
+				candidates = next
+			}
+			return null
+		}
+
+		internal fun decodePlainV26Bytes(raw: ByteArray, key: String): String? {
+			if (key.isEmpty()) return null
+			val keyBytes = key.toByteArray(Charsets.UTF_8)
+			val out = ByteArray(raw.size) { i ->
+				(raw[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+			}
+			return String(out, Charsets.UTF_8)
+		}
+
+		internal fun decodeV262Bytes(raw: ByteArray, params: ViewerParams): String? {
+			if (params.mfKey.isEmpty()) return null
+			val keyBytes = params.mfKey.toByteArray(Charsets.UTF_8)
+			val keyLen = keyBytes.size
+			val a = if (params.a > 0) params.a else DEFAULT_A
+			val b = if (params.b >= 0) params.b else DEFAULT_B
+			val c = if (params.c > 0) params.c else DEFAULT_C
+			val d = if (params.d >= 0) params.d else DEFAULT_D
+			val out = ByteArray(raw.size) { i ->
+				val keyByte = keyBytes[(i * a + b) % keyLen].toInt() and 0xFF
+				val mask = (i * c + d) and 0xFF
+				((raw[i].toInt() and 0xFF) xor keyByte xor mask).toByte()
+			}
+			return String(out, Charsets.UTF_8)
+		}
+
+		private fun parseV262PreludeParams(text: String): ViewerParams? {
+			if (!text.contains("__lxV.m") && !text.contains("var __lxV")) return null
+			val iifeIndex = text.indexOf("(function(){")
+			val prelude = if (iifeIndex > 0) {
+				text.substring(0, minOf(iifeIndex, MAX_PRELUDE_LENGTH))
+			} else {
+				text.take(MAX_PRELUDE_LENGTH)
+			}
+
+			val env = LinkedHashMap<String, String>()
+			fromCharCodeRegex.findAll(prelude).forEach { match ->
+				val varName = match.groupValues[1]
+				val decoded = buildString {
+					for (token in match.groupValues[2].split(',')) {
+						val code = token.trim().toIntOrNull() ?: continue
+						append(code.toChar())
+					}
+				}
+				env[varName] = decoded
+			}
+			simpleStringVarRegex.findAll(prelude).forEach { match ->
+				env.putIfAbsent(match.groupValues[1], match.groupValues[3])
+			}
+
+			val assignments = LinkedHashMap<String, String>()
+			assignmentRegex.findAll(prelude).forEach { match ->
+				val key = match.groupValues[1]
+				val value = evalJsExpr(match.groupValues[2], env) ?: return@forEach
+				assignments[key] = value
+			}
+
+			val mfKey = assignments["__lxV.m"]?.takeIf { it.isNotBlank() } ?: return null
+			val a = assignments["__lxP.a"]?.toIntOrNull()?.takeIf { it > 0 } ?: DEFAULT_A
+			val b = assignments["__lxP.b"]?.toIntOrNull()?.takeIf { it >= 0 } ?: DEFAULT_B
+			val c = assignments["__lxP.c"]?.toIntOrNull()?.takeIf { it > 0 } ?: DEFAULT_C
+			val d = assignments["__lxP.d"]?.toIntOrNull()?.takeIf { it >= 0 } ?: DEFAULT_D
+			val mfKid = mfKidRegex.find(prelude)?.groupValues?.get(1)
+			return ViewerParams(mfKey = mfKey, a = a, b = b, c = c, d = d, isV262 = true, mfKid = mfKid)
+		}
+
+		private fun evalJsExpr(rawExpr: String, env: Map<String, String>): String? {
+			val expr = rawExpr.trim()
+			parseIntRegex.matchEntire(expr)?.let { match ->
+				return evalJsExpr(match.groupValues[1], env)?.trim()?.toIntOrNull()?.toString()
+			}
+			joinArrayRegex.matchEntire(expr)?.let { match ->
+				return buildString {
+					for (part in match.groupValues[1].split(',')) {
+						append(evalJsExpr(part, env) ?: return null)
+					}
+				}
+			}
+			if ('+' in expr && !isQuotedString(expr)) {
+				return buildString {
+					for (part in expr.split('+')) {
+						append(evalJsExpr(part, env) ?: return null)
+					}
+				}
+			}
+			reverseJoinRegex.matchEntire(expr)?.let { match ->
+				return env[match.groupValues[1]]?.reversed()
+			}
+			env[expr]?.let { return it }
+			if (isQuotedString(expr)) {
+				return expr.substring(1, expr.length - 1)
+			}
+			return expr.toIntOrNull()?.toString()
+		}
+
+		private fun isQuotedString(expr: String): Boolean =
+			expr.length >= 2 &&
+				((expr.startsWith('"') && expr.endsWith('"')) || (expr.startsWith('\'') && expr.endsWith('\'')))
+
+		private fun decodeHexPayloads(text: String): List<String> {
+			val layers = ArrayList<String>()
+			var offset = 0
+			while (true) {
+				val start = arrayStartRegex.find(text, offset)?.let { it.range.last + 1 } ?: break
+				val end = text.indexOf(']', start)
+				if (end < 0) break
+				offset = end + 1
+				val hex = extractHex(text, start, end) ?: continue
+				decodeHexPayload(hex)?.let(layers::add)
+			}
+			return layers
+		}
+
+		private fun extractHex(text: String, start: Int, end: Int): String? {
+			val firstQuote = text.indexOf('"', start)
+			if (firstQuote < 0 || firstQuote >= end) return null
+			val secondQuote = text.indexOf('"', firstQuote + 1)
+			if (secondQuote < 0 || secondQuote >= end) return null
+			if (secondQuote - firstQuote - 1 > 512) return null
+
+			val hex = StringBuilder(end - start)
+			for (i in start until end) {
+				when (text[i]) {
+					in '0'..'9', in 'a'..'f', in 'A'..'F' -> hex.append(text[i])
+					'"', ',', ' ', '\t', '\n', '\r' -> Unit
+					else -> return null
+				}
+			}
+			return hex.toString().takeIf { it.length >= 66 }
+		}
+
+		private fun decodeHexPayload(hex: String): String? {
+			if (hex.length < 66 || hex.length % 2 != 0) return null
+			val bytes = decodeHex(hex) ?: return null
+			val out = ByteArray(bytes.size - 32)
+			for (i in out.indices) {
+				out[i] = (bytes[i + 32].toInt() xor bytes[i % 32].toInt()).toByte()
+			}
+			return String(out, Charsets.UTF_8).takeIf { it.isNotBlank() }
+		}
+
+		private fun decodeHex(hex: String): ByteArray? {
+			if (hex.length % 2 != 0) return null
+			val out = ByteArray(hex.length / 2)
+			for (i in out.indices) {
+				val hi = Character.digit(hex[i * 2], 16)
+				val lo = Character.digit(hex[i * 2 + 1], 16)
+				if (hi < 0 || lo < 0) return null
+				out[i] = ((hi shl 4) or lo).toByte()
+			}
+			return out
+		}
 	}
 }

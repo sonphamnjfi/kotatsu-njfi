@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec
 internal class DamCoNuong(context: MangaLoaderContext) :
 	PagedMangaParser(context, MangaParserSource.DAMCONUONG, 30) {
 
-	override val configKeyDomain = ConfigKey.Domain("damconuong.tech", "damconuong.ceo", "damconuong.co")
+	override val configKeyDomain = ConfigKey.Domain("damconuong.cafe", "damconuong.tech", "damconuong.ceo", "damconuong.co")
 
 	private val availableTags = suspendLazy(initializer = ::fetchTags)
 	private val secretMutex = Mutex()
