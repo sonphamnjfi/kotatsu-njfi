@@ -115,7 +115,7 @@ abstract class ChaptersPagesViewModel(
 			val task = runCatchingCancellable { downloadScheduler.getTask(work.id) }.getOrNull() ?: continue
 			if (task.mangaId != mangaId) continue
 			val chapterIds = task.chaptersIds
-			if (chapterIds.isNullOrEmpty()) {
+			if (chapterIds == null || chapterIds.isEmpty()) {
 				all = true
 				break
 			} else {
