@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import org.koitharu.kotatsu.core.model.FavouriteCategory
 import org.koitharu.kotatsu.core.model.isNsfw
+import org.koitharu.kotatsu.core.parser.MangaRepository
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.prefs.TriStateOption
 import org.koitharu.kotatsu.core.prefs.observeAsFlow
@@ -17,6 +18,7 @@ import org.koitharu.kotatsu.history.data.HistoryRepository
 import org.koitharu.kotatsu.local.data.LocalMangaRepository
 import org.koitharu.kotatsu.local.domain.model.LocalManga
 import org.koitharu.kotatsu.parsers.model.Manga
+import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import org.koitharu.kotatsu.scrobbling.common.domain.Scrobbler
 import org.koitharu.kotatsu.scrobbling.common.domain.model.ScrobblingInfo
@@ -31,6 +33,7 @@ class DetailsInteractor @Inject constructor(
 	private val trackingRepository: TrackingRepository,
 	private val settings: AppSettings,
 	private val scrobblers: Set<@JvmSuppressWildcards Scrobbler>,
+	private val mangaRepositoryFactory: MangaRepository.Factory,
 ) {
 
 	fun observeFavourite(mangaId: Long): Flow<Set<FavouriteCategory>> {
@@ -91,6 +94,20 @@ class DetailsInteractor @Inject constructor(
 	}
 
 	suspend fun findRemote(seed: Manga) = localMangaRepository.getRemoteManga(seed)
+
+	suspend fun countPagesForChapters(chapters: List<MangaChapter>): Int? {
+		if (chapters.isEmpty()) {
+			return null
+		}
+		var total = 0
+		for (chapter in chapters) {
+			val pages = runCatchingCancellable {
+				mangaRepositoryFactory.create(chapter.source).getPages(chapter)
+			}.getOrNull() ?: return null
+			total += pages.size
+		}
+		return total.takeIf { it > 0 }
+	}
 
 	private fun observeIncognitoMode() = settings.observeAsFlow(AppSettings.KEY_INCOGNITO_MODE) {
 		isIncognitoModeEnabled

@@ -6,6 +6,9 @@
     <plurals name="chapters">
         <item quantity="other">%1$d chương</item>
     </plurals>
+    <plurals name="pages">
+        <item quantity="other">%1$d trang</item>
+    </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%1$d phút trước</item>
     </plurals>

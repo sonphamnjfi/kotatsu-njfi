@@ -67,6 +67,37 @@
 			android:contentDescription="@string/downloaded"
 			app:srcCompat="@drawable/ic_storage" />
 
+		<FrameLayout
+			android:id="@+id/container_download_action"
+			android:layout_width="40dp"
+			android:layout_height="40dp"
+			android:layout_marginEnd="8dp"
+			android:background="?attr/selectableItemBackgroundBorderless"
+			android:visibility="gone"
+			tools:visibility="visible">
+
+			<ImageButton
+				android:id="@+id/button_download"
+				android:layout_width="match_parent"
+				android:layout_height="match_parent"
+				android:background="?attr/selectableItemBackgroundBorderless"
+				android:contentDescription="@string/download"
+				android:padding="8dp"
+				android:scaleType="centerInside"
+				app:srcCompat="@drawable/ic_download_circle"
+				app:tint="?attr/colorOnSurfaceVariant" />
+
+			<ProgressBar
+				android:id="@+id/progressBar_download"
+				style="?android:attr/progressBarStyleSmall"
+				android:layout_width="22dp"
+				android:layout_height="22dp"
+				android:layout_gravity="center"
+				android:indeterminate="true"
+				android:visibility="gone" />
+
+		</FrameLayout>
+
 	</LinearLayout>
 
 </com.google.android.material.card.MaterialCardView>

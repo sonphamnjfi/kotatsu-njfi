@@ -909,4 +909,7 @@
     <string name="restore_all">Khôi phục tất cả</string>
     <string name="source_deleted">Đã xóa nguồn truyện</string>
     <string name="sources_deleted">Đã xóa các nguồn truyện</string>
+    <string name="tab_images">Hình ảnh</string>
+    <string name="tab_images_count">Hình ảnh (%1$d)</string>
+    <string name="pages_count_label">Số trang</string>
 </resources>

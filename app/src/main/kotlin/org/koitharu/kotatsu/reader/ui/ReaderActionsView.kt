@@ -135,8 +135,7 @@ class ReaderActionsView @JvmOverloads constructor(
 	}
 
 	override fun onLongClick(v: View): Boolean = when (v.id) {
-		R.id.button_bookmark -> AppRouter.from(this)
-			?.showChapterPagesSheet(ChaptersPagesSheet.TAB_BOOKMARKS)
+		R.id.button_bookmark -> AppRouter.from(this)?.openBookmarks()
 
 		R.id.button_timer -> listener?.onScrollTimerClick(isLongClick = true)
 		R.id.button_options -> AppRouter.from(this)?.openReaderSettings()

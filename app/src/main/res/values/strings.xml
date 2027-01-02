@@ -1278,4 +1278,7 @@ Optional — skip it and you appear as anon.</string>
 	<string name="restore_all">Restore all</string>
 	<string name="source_deleted">Source deleted</string>
 	<string name="sources_deleted">Sources deleted</string>
+	<string name="tab_images">Images</string>
+	<string name="tab_images_count">Images (%1$d)</string>
+	<string name="pages_count_label">Pages</string>
 </resources>

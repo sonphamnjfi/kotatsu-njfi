@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu
 	xmlns:android="http://schemas.android.com/apk/res/android"
-	xmlns:app="http://schemas.android.com/apk/res-auto">
+	xmlns:app="http://schemas.android.com/apk/res-auto"
+	xmlns:tools="http://schemas.android.com/tools">
 
 	<item
 		android:id="@+id/action_share"
@@ -9,6 +10,14 @@
 		android:orderInCategory="15"
 		android:title="@string/share"
 		app:showAsAction="ifRoom" />
+
+	<item
+		android:id="@+id/action_downloads"
+		android:icon="@drawable/ic_list"
+		android:orderInCategory="35"
+		android:title="@string/downloads"
+		app:showAsAction="always"
+		tools:ignore="AlwaysShowAction" />
 
 	<item
 		android:id="@+id/action_save"

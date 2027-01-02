@@ -11,11 +11,11 @@ import com.google.android.material.slider.LabelFormatter
 import com.google.android.material.slider.Slider
 import com.google.android.material.slider.TickVisibilityMode
 import org.koitharu.kotatsu.R
+import org.koitharu.kotatsu.core.nav.AppRouter
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.ui.sheet.BaseAdaptiveSheet
 import org.koitharu.kotatsu.core.util.ext.setValueRounded
 import org.koitharu.kotatsu.core.util.progress.IntPercentLabelFormatter
-import org.koitharu.kotatsu.details.ui.pager.ChaptersPagesSheet.Companion.TAB_BOOKMARKS
 import org.koitharu.kotatsu.details.ui.pager.ChaptersPagesSheet.Companion.TAB_CHAPTERS
 import org.koitharu.kotatsu.details.ui.pager.ChaptersPagesSheet.Companion.TAB_PAGES
 import java.lang.ref.WeakReference
@@ -25,6 +25,7 @@ class ChapterPagesMenuProvider(
 	private val sheet: BaseAdaptiveSheet<*>,
 	private val pager: ViewPager2,
 	private val settings: AppSettings,
+	private val router: AppRouter,
 ) : OnBackPressedCallback(false), MenuProvider, SearchView.OnQueryTextListener, MenuItem.OnActionExpandListener,
 	Slider.OnChangeListener {
 
@@ -48,7 +49,7 @@ class ChapterPagesMenuProvider(
 				}
 			}
 
-			TAB_PAGES, TAB_BOOKMARKS -> {
+			TAB_PAGES -> {
 				menuInflater.inflate(R.menu.opt_pages, menu)
 				menu.findItem(R.id.action_grid_size)?.run {
 					setOnActionExpandListener(this@ChapterPagesMenuProvider)
@@ -59,6 +60,11 @@ class ChapterPagesMenuProvider(
 	}
 
 	override fun onMenuItemSelected(menuItem: MenuItem): Boolean = when (menuItem.itemId) {
+		R.id.action_downloads -> {
+			router.openDownloads()
+			true
+		}
+
 		R.id.action_reversed -> {
 			viewModel.setChaptersReversed(!menuItem.isChecked)
 			true
@@ -128,10 +134,6 @@ class ChapterPagesMenuProvider(
 	}
 
 	private fun getCurrentTab(): Int {
-		var page = pager.currentItem
-		if (page > 0 && pager.adapter?.itemCount == 2) { // no Pages page
-			page++ // shift
-		}
-		return page
+		return pager.currentItem
 	}
 }

@@ -45,6 +45,9 @@ data class ChapterListItem(
 	val isDownloaded: Boolean
 		get() = hasFlag(FLAG_DOWNLOADED)
 
+	val isDownloading: Boolean
+		get() = hasFlag(FLAG_DOWNLOADING)
+
 	val isBookmarked: Boolean
 		get() = hasFlag(FLAG_BOOKMARKED)
 
@@ -106,6 +109,7 @@ data class ChapterListItem(
 
 	companion object {
 
+		const val FLAG_DOWNLOADING: Byte = 1
 		const val FLAG_UNREAD: Byte = 2
 		const val FLAG_CURRENT: Byte = 4
 		const val FLAG_NEW: Byte = 8

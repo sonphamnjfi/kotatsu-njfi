@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -22,6 +23,7 @@ import okio.FileNotFoundException
 import org.koitharu.kotatsu.bookmarks.domain.BookmarksRepository
 import org.koitharu.kotatsu.core.model.toChipModel
 import org.koitharu.kotatsu.core.prefs.AppSettings
+import org.koitharu.kotatsu.core.prefs.TriStateOption
 import org.koitharu.kotatsu.core.prefs.observeAsStateFlow
 import org.koitharu.kotatsu.core.ui.BaseViewModel
 import org.koitharu.kotatsu.core.ui.util.ReversibleAction
@@ -45,6 +47,7 @@ import org.koitharu.kotatsu.local.domain.DeleteLocalMangaUseCase
 import org.koitharu.kotatsu.local.domain.model.LocalManga
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaState
+import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import org.koitharu.kotatsu.reader.ui.ReaderActivity
 import org.koitharu.kotatsu.reader.ui.ReaderState
 import org.koitharu.kotatsu.reader.ui.ReaderViewModel
@@ -91,6 +94,61 @@ abstract class ChaptersPagesViewModel(
 
 	val isDownloadedOnly = MutableStateFlow(false)
 
+	private val loadedPagesCount = MutableStateFlow<Int?>(null)
+
+	private data class DownloadingChaptersState(
+		val allChapters: Boolean = false,
+		val chapterIds: Set<Long> = emptySet(),
+	)
+
+	private val downloadingChapters: StateFlow<DownloadingChaptersState> = combine(
+		mangaDetails.map { it?.id }.distinctUntilChanged(),
+		downloadScheduler.observeWorks(),
+	) { mangaId, works ->
+		if (mangaId == null || works.isEmpty()) {
+			return@combine DownloadingChaptersState()
+		}
+		var all = false
+		val ids = HashSet<Long>()
+		for (work in works) {
+			if (work.state.isFinished) continue
+			val task = runCatchingCancellable { downloadScheduler.getTask(work.id) }.getOrNull() ?: continue
+			if (task.mangaId != mangaId) continue
+			val chapterIds = task.chaptersIds
+			if (chapterIds.isNullOrEmpty()) {
+				all = true
+				break
+			} else {
+				for (chapterId in chapterIds) {
+					ids.add(chapterId)
+				}
+			}
+		}
+		DownloadingChaptersState(allChapters = all, chapterIds = ids)
+	}.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, DownloadingChaptersState())
+
+	val shortMangaPagesCount: StateFlow<Int?> = combine(
+		mangaDetails,
+		selectedBranch,
+	) { details, branch ->
+		if (details == null || (!details.isLoaded && details.chapters.isEmpty())) {
+			return@combine null
+		}
+		val branchChapters = details.chapters[branch].orEmpty()
+		if (shouldShowMangaPagesCount(branchChapters.size)) branchChapters else null
+	}.distinctUntilChanged { old, new ->
+		old?.map { it.id } == new?.map { it.id }
+	}.mapLatest { chapters ->
+		if (chapters == null) null else interactor.countPagesForChapters(chapters)
+	}.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, null)
+
+	val pagesTabCount: StateFlow<Int?> = combine(
+		shortMangaPagesCount,
+		loadedPagesCount,
+	) { shortTotal, loaded ->
+		shortTotal ?: loaded
+	}.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, null)
+
 	val newChaptersCount = mangaDetails.flatMapLatest { d ->
 		if (d?.isLocal == false) {
 			interactor.observeNewChapters(d.id)
@@ -121,6 +179,13 @@ abstract class ChaptersPagesViewModel(
 		}
 	}.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Lazily, emptyList())
 
+	private val listOptions = combine(
+		isChaptersInGridView,
+		isDownloadedOnly,
+		downloadingChapters,
+		::Triple,
+	)
+
 	val chapters = combine(
 		combine(
 			mangaDetails,
@@ -128,16 +193,17 @@ abstract class ChaptersPagesViewModel(
 			selectedBranch,
 			newChaptersCount,
 			bookmarks,
-			isChaptersInGridView,
-			isDownloadedOnly,
-		) { manga, currentChapterId, branch, news, bookmarks, grid, downloadedOnly ->
+			listOptions,
+		) { manga, currentChapterId, branch, news, bookmarks, options ->
 			manga?.mapChapters(
 				currentChapterId = currentChapterId,
 				newCount = news,
 				branch = branch,
 				bookmarks = bookmarks,
-				isGrid = grid,
-				isDownloadedOnly = downloadedOnly,
+				isGrid = options.first,
+				isDownloadedOnly = options.second,
+				downloadingChapterIds = options.third.chapterIds,
+				isDownloadingAll = options.third.allChapters,
 			).orEmpty()
 		},
 		isChaptersReversed,
@@ -206,6 +272,15 @@ abstract class ChaptersPagesViewModel(
 				force = true,
 			)
 		}
+	}
+
+	fun setLoadedPagesCount(count: Int?) {
+		loadedPagesCount.value = count?.takeIf { it > 0 }
+	}
+
+	fun downloadChapterImmediately(chapterId: Long) {
+		val allowMetered = settings.allowDownloadOnMeteredNetwork != TriStateOption.DISABLED
+		download(setOf(chapterId), allowMeteredNetwork = allowMetered)
 	}
 
 	fun download(chaptersIds: Set<Long>?, allowMeteredNetwork: Boolean) {
@@ -279,5 +354,12 @@ abstract class ChaptersPagesViewModel(
 			is DetailsActivity -> DetailsViewModel::class.java
 			else -> error("Wrong activity ${activity.javaClass.simpleName} for ${ChaptersPagesViewModel::class.java.simpleName}")
 		}
+	}
+
+	companion object {
+		const val SHORT_MANGA_CHAPTERS_THRESHOLD = 5
+
+		fun shouldShowMangaPagesCount(chaptersCount: Int): Boolean =
+			chaptersCount in 1 until SHORT_MANGA_CHAPTERS_THRESHOLD
 	}
 }

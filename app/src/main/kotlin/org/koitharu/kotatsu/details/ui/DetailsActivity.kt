@@ -216,6 +216,7 @@ class DetailsActivity :
 		viewModel.isLoading.observe(this, ::onLoadingStateChanged)
 		viewModel.scrobblingInfo.observe(this, ::onScrobblingInfoChanged)
 		viewModel.localSize.observe(this, ::onLocalSizeChanged)
+		viewModel.shortMangaPagesCount.observe(this, ::onShortMangaPagesCountChanged)
 		viewModel.relatedManga.observe(this, ::onRelatedMangaChanged)
 		viewModel.favouriteCategories.observe(this, ::onFavoritesChanged)
 		val menuInvalidator = MenuInvalidator(this)
@@ -398,6 +399,17 @@ class DetailsActivity :
 			infoBinding.textViewLocal.text = FileSize.BYTES.format(this, size)
 			infoBinding.textViewLocal.isVisible = true
 			infoBinding.textViewLocalLabel.isVisible = true
+		}
+	}
+
+	private fun onShortMangaPagesCountChanged(pagesCount: Int?) = with(infoBinding) {
+		if (pagesCount == null || pagesCount <= 0) {
+			textViewPages.isVisible = false
+			textViewPagesLabel.isVisible = false
+		} else {
+			textViewPages.text = resources.getQuantityStringSafe(R.plurals.pages, pagesCount, pagesCount)
+			textViewPages.isVisible = true
+			textViewPagesLabel.isVisible = true
 		}
 	}
 

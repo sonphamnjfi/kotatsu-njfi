@@ -14,6 +14,13 @@
 		tools:ignore="AlwaysShowAction" />
 
 	<item
+		android:id="@+id/action_downloads"
+		android:icon="@drawable/ic_list"
+		android:orderInCategory="12"
+		android:title="@string/downloads"
+		app:showAsAction="ifRoom" />
+
+	<item
 		android:id="@+id/action_downloaded"
 		android:checkable="true"
 		android:orderInCategory="18"

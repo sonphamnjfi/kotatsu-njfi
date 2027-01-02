@@ -350,15 +350,9 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		get() = prefs.getBoolean(KEY_PAGES_TAB, true)
 
 	val defaultDetailsTab: Int
-		get() = if (isPagesTabEnabled) {
+		get() {
 			val raw = prefs.getString(KEY_DETAILS_TAB, null)?.toIntOrNull() ?: -1
-			if (raw == -1) {
-				lastDetailsTab
-			} else {
-				raw
-			}.coerceIn(0, 2)
-		} else {
-			0
+			return (if (raw == -1) lastDetailsTab else raw).coerceIn(0, 1)
 		}
 
 	var lastDetailsTab: Int

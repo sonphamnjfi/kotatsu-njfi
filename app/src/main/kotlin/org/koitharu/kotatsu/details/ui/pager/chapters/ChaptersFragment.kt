@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.koitharu.kotatsu.R
+import org.koitharu.kotatsu.core.model.LocalMangaSource
 import org.koitharu.kotatsu.core.nav.ReaderIntent
 import org.koitharu.kotatsu.core.nav.dismissParentDialog
 import org.koitharu.kotatsu.core.nav.router
@@ -66,7 +67,7 @@ class ChaptersFragment :
 
 	override fun onViewBindingCreated(binding: FragmentChaptersBinding, savedInstanceState: Bundle?) {
 		super.onViewBindingCreated(binding, savedInstanceState)
-		chaptersAdapter = ChaptersAdapter(this)
+		chaptersAdapter = ChaptersAdapter(this, ::onChapterDownloadClick)
 		selectionController = ListSelectionController(
 			appCompatDelegate = checkNotNull(findAppCompatDelegate()),
 			decoration = ChaptersSelectionDecoration(binding.root.context),
@@ -184,5 +185,19 @@ class ChaptersFragment :
 
 	private fun onLoadingStateChanged(isLoading: Boolean) {
 		requireViewBinding().progressBar.isVisible = isLoading
+	}
+
+	private fun onChapterDownloadClick(item: ChapterListItem, view: View) {
+		if (selectionController?.onItemClick(item.chapter.id) == true) {
+			return
+		}
+		if (item.isDownloading) {
+			router.openDownloads()
+			return
+		}
+		if (item.isDownloaded || item.chapter.source == LocalMangaSource) {
+			return
+		}
+		viewModel.downloadChapterImmediately(item.chapter.id)
 	}
 }

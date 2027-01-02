@@ -1,10 +1,13 @@
 package org.koitharu.kotatsu.details.ui.adapter
 
+import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import com.hannesdorfmann.adapterdelegates4.dsl.adapterDelegateViewBinding
 import org.koitharu.kotatsu.R
+import org.koitharu.kotatsu.core.model.LocalMangaSource
 import org.koitharu.kotatsu.core.ui.list.AdapterDelegateClickListenerAdapter
 import org.koitharu.kotatsu.core.ui.list.OnListItemClickListener
 import org.koitharu.kotatsu.core.util.ext.drawableStart
@@ -19,12 +22,20 @@ import com.google.android.material.R as materialR
 
 fun chapterListItemAD(
 	clickListener: OnListItemClickListener<ChapterListItem>,
+	onDownloadClick: ((ChapterListItem, View) -> Unit)? = null,
 ) = adapterDelegateViewBinding<ChapterListItem, ListModel, ItemChapterBinding>(
 	viewBinding = { inflater, parent -> ItemChapterBinding.inflate(inflater, parent, false) },
 	on = { item, _, _ -> item is ChapterListItem && !item.isGrid },
 ) {
 
 	AdapterDelegateClickListenerAdapter(this, clickListener).attach(itemView)
+	if (onDownloadClick != null) {
+		val downloadClickListener = View.OnClickListener { v ->
+			onDownloadClick(item, v)
+		}
+		binding.buttonDownload.setOnClickListener(downloadClickListener)
+		binding.containerDownloadAction.setOnClickListener(downloadClickListener)
+	}
 	val isExpressive = context.getThemeResId(R.attr.detailsChapterListItemStyle, 0) ==
 		R.style.Widget_Kotatsu_Details_ChapterCard_Expressive
 	val titleTypeface = binding.textViewTitle.typeface
@@ -75,6 +86,7 @@ fun chapterListItemAD(
 			)
 			binding.textViewTitle.drawableStart = null
 			binding.imageViewNew.isVisible = item.isUnread && item.isNew
+			binding.buttonDownload.imageTintList = ColorStateList.valueOf(context.getThemeColor(supportingAttr))
 		} else {
 			binding.root.setCardBackgroundColor(android.graphics.Color.TRANSPARENT)
 			when {
@@ -120,8 +132,14 @@ fun chapterListItemAD(
 				}
 			}
 			binding.imageViewNew.isVisible = false
+			binding.buttonDownload.imageTintList =
+				context.getThemeColorStateList(materialR.attr.colorOnSurfaceVariant)
 		}
 		binding.imageViewBookmarked.isVisible = item.isBookmarked
 		binding.imageViewDownloaded.isVisible = item.isDownloaded
+		val canShowDownloadAction = !item.isDownloaded && item.chapter.source != LocalMangaSource
+		binding.containerDownloadAction.isVisible = canShowDownloadAction
+		binding.buttonDownload.isVisible = canShowDownloadAction && !item.isDownloading
+		binding.progressBarDownload.isVisible = canShowDownloadAction && item.isDownloading
 	}
 }

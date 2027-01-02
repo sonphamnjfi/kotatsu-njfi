@@ -59,6 +59,10 @@ class DetailsMenuProvider(
 	}
 
 	override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
+		if (menuItem.itemId == R.id.action_downloads) {
+			router.openDownloads()
+			return true
+		}
 		val manga = viewModel.getMangaOrNull() ?: return false
 		when (menuItem.itemId) {
 			R.id.action_share -> {

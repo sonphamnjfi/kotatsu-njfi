@@ -214,6 +214,7 @@ class PagesFragment :
 	}
 
 	private suspend fun onThumbnailsChanged(list: List<ListModel>) {
+		parentViewModel.setLoadedPagesCount(list.count { it is PageThumbnail })
 		val adapter = thumbnailsAdapter ?: return
 		if (adapter.itemCount == 0) {
 			var position = list.indexOfFirst { it is PageThumbnail && it.isCurrent }

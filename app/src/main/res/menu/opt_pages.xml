@@ -11,4 +11,11 @@
 		app:actionViewClass="com.google.android.material.slider.Slider"
 		app:showAsAction="ifRoom|collapseActionView" />
 
+	<item
+		android:id="@+id/action_downloads"
+		android:icon="@drawable/ic_list"
+		android:orderInCategory="12"
+		android:title="@string/downloads"
+		app:showAsAction="ifRoom" />
+
 </menu>
